@@ -110,10 +110,31 @@ function loadController({
       },
     },
     GwaiNetWeights: {
+      isLoaded: () => true,
+      loadStep: () => true,
       load: (data) => {
         assert.equal(data, model);
         return [0.125];
       },
+    },
+    GwaiTransformer: {
+      beginEval: (obs, legal, data, weights, temp, uniforms, settings) => ({
+        result: context.GwaiNetPolicy.evaluate(
+          obs,
+          legal,
+          data.CARD_IDS,
+          data.CARD_EFFECTS,
+          weights,
+          data.OFFSETS,
+          data.WIDTH,
+          data.BLOCKS,
+          temp,
+          data.OBSERVATION_PROFILE_ID,
+          uniforms,
+          settings && settings.selector,
+        ),
+      }),
+      stepEval: () => true,
     },
     GwaiNetPolicy: {
       evaluate: (
@@ -170,12 +191,21 @@ function loadController({
   };
 }
 
+function finish(controller) {
+  let steps = 0;
+  while (!controller.advance()) {
+    steps++;
+    assert.ok(steps < 10, "controller did not finish");
+  }
+  return true;
+}
+
 test("one shared checkpoint serves all three native difficulty settings", () => {
   const runtime = loadController();
   for (const difficulty of [1, 2, 3]) {
     const controller = new runtime.Controller(difficulty);
     controller.begin(actorView(), [PLAY, PASS]);
-    assert.equal(controller.advance(), true);
+    assert.equal(finish(controller), true);
     assert.equal(controller.status, "complete");
     assert.equal(JSON.stringify(controller.output), JSON.stringify(PLAY));
     assert.equal(controller.value, 0.75);
@@ -191,7 +221,7 @@ test("disabled shared behavior does not touch input or invoke inference", () => 
   const runtime = loadController({ enabled: false });
   const controller = new runtime.Controller(3);
   controller.begin(null, null);
-  assert.equal(controller.advance(), true);
+  assert.equal(finish(controller), true);
   assert.equal(controller.status, "disabled");
   assert.equal(controller.output, null);
   assert.equal(runtime.calls.length, 0);
@@ -205,7 +235,7 @@ test("capture data is copied so later caller mutation cannot change the decision
   controller.begin(view, legal);
   view.hand[0].template_id = 9999;
   legal[0].row = "siege";
-  controller.advance();
+  finish(controller);
   assert.equal(runtime.calls[0].observation.hand[0].template_id, 9001);
   assert.equal(runtime.calls[0].legal[0].row, "melee");
 });
@@ -254,7 +284,7 @@ test("diagnostic recording changes neither decision nor action RNG consumption",
   for (const runtime of [release, diagnostic]) {
     const controller = new runtime.Controller(3);
     controller.begin(actorView(), [PLAY, PASS]);
-    controller.advance();
+    finish(controller);
   }
   assert.deepEqual(release.calls, diagnostic.calls);
   assert.equal(release.draws(), diagnostic.draws());
@@ -266,7 +296,7 @@ test("an inference error is explicit and cannot rerun the same primary decision"
   const runtime = loadController({ inferenceError: true });
   const controller = new runtime.Controller(3);
   controller.begin(actorView(), [PLAY, PASS]);
-  assert.throws(() => controller.advance(), /synthetic inference error/);
+  assert.throws(() => finish(controller), /synthetic inference error/);
   assert.equal(controller.status, "error");
   assert.equal(controller.output, null);
   assert.equal(controller.done, true);
@@ -278,7 +308,7 @@ test("native runtime without JSON completes one canonical primary decision", () 
   const runtime = loadController({ jsonAvailable: false });
   const controller = new runtime.Controller(3);
   controller.begin(actorView(), [PLAY, PASS]);
-  assert.equal(controller.advance(), true);
+  assert.equal(finish(controller), true);
   assert.equal(controller.status, "complete");
   assert.deepEqual({ ...controller.output }, PLAY);
   assert.equal(runtime.calls.length, 1);
@@ -288,7 +318,7 @@ test("native runtime without JSON still rejects a forged canonical action", () =
   const runtime = loadController({ jsonAvailable: false, forgedAction: true });
   const controller = new runtime.Controller(3);
   controller.begin(actorView(), [PLAY, PASS]);
-  assert.throws(() => controller.advance(), /noncanonical primary action/);
+  assert.throws(() => finish(controller), /noncanonical primary action/);
   assert.equal(controller.status, "error");
   assert.equal(controller.output, null);
   assert.equal(runtime.calls.length, 1);
@@ -298,7 +328,7 @@ test("inference-only exports run without invented training provenance", () => {
   const runtime = loadController({ dataKind: "inference-only" });
   const controller = new runtime.Controller(3);
   controller.begin(actorView(), [PLAY, PASS]);
-  controller.advance();
+  finish(controller);
   assert.equal(controller.sourceKind, "network");
   assert.equal(runtime.calls.length, 1);
 });

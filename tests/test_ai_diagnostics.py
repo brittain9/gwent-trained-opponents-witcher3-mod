@@ -41,7 +41,7 @@ for(const enabled of [false,true]) for(const mode of [1,2]) for(const tier of [-
  GetGwintManager(){return manager},SaveUserSettings(){}},IntToString:String,FactsQueryLatestValue(){return tier},GwaiGwentDifficulty(){return Math.max(1,Math.min(3,tier))},GwaiSettingsEnabled(){return enabled},NameToString:String};
  new Function('env','with(env){'+body+'}')(env);
  assert.equal(saved.policy_tier,String(Math.max(1,Math.min(3,tier))));
- assert.equal(saved.build,'0.1.2');assert.equal(saved.vanilla_difficulty,String(tier));
+ assert.equal(saved.build,'1.1.0');assert.equal(saved.vanilla_difficulty,String(tier));
  assert.equal(saved.enabled,String(enabled&&mode===2));assert.equal(saved.match_mode,'practice');
 }
 """.replace("BODY", json.dumps(body))
@@ -174,12 +174,12 @@ reportEnv.GwaiVerificationText = verification;
 const report = verification();
 assert.ok(report.startsWith('Current configuration'));
 assert.ok(report.includes('Network used, with fallbacks'));
-assert.ok(report.includes('Requested AI: Trained AI (Hard)'));
+assert.ok(report.includes('Requested AI: Trained Opponents (Hard)'));
 assert.ok(report.includes('Network choices: 1; selected stock: 3'));
 assert.ok(report.includes('First error: capture failed: TypeError bad  value'));
-for(const [tier,label] of [['1','Easy'],['2','Medium'],['3','Hard']]) {
+for(const [tier,label] of [['1','Easy'],['2','Normal'],['3','Hard']]) {
     saved.policy_tier=tier;
-    assert.ok(verification().includes('Requested AI: Trained AI ('+label+')'));
+    assert.ok(verification().includes('Requested AI: Trained Opponents ('+label+')'));
 }
 for (let i = 0; i < 10; i++) {
     new Function('env', 'with(env){' + bodies.archive + '}')(reportEnv);
@@ -190,8 +190,8 @@ assert.ok(!saved.history_0.includes('\n') && !saved.history_0.includes('\r'));
 assert.ok(saved.history_0.startsWith('Latest recorded match | '));
 assert.ok(!saved.history_0.includes('<br>'));assert.ok(!saved.history_0.includes('Current configuration'));
 Object.assign(saved, { network: '0', stock: '22', vanilla: '0', greedy: '0', practice: '1', enabled:'false', first_error: '' });
-assert.ok(verification().includes('Stock AI only'));
-assert.ok(verification().includes('Requested AI: Stock game AI'));
+assert.ok(verification().includes('Vanilla AI only'));
+assert.ok(verification().includes('Requested AI: Vanilla game AI'));
 Object.assign(saved, { stock: '0', vanilla: '3', practice: '2' });
 assert.ok(verification().includes('Fallback AI used; no network choice recorded'));
 """.replace("BODIES", json.dumps(bodies))
@@ -234,15 +234,15 @@ env.GwaiReportValue=(value,richText)=>run('GwaiReportValue',{value,richText});
 env.GwaiCurrentConfigurationText=separator=>run('GwaiCurrentConfigurationText',{separator});
 env.GwaiLatestMatchText=(separator,richText)=>run('GwaiLatestMatchText',{separator,richText});
 let report=run('GwaiVerificationText');
-assert.ok(report.includes('Current configuration<br>AI: Trained network'));
-assert.ok(report.includes('Gwent difficulty: Medium (game setting)'));
+assert.ok(report.includes('Current configuration (v1.1.0)<br>AI: Trained Opponents'));
+assert.ok(report.includes('Gwent difficulty: Normal (game setting)'));
 assert.ok(report.includes('Latest recorded match<br>No match recorded yet.'));
-assert.ok(!report.includes('Stock game AI'));assert.ok(!report.includes('Opponent:'));
+assert.ok(!report.includes('Vanilla game AI'));assert.ok(!report.includes('Opponent:'));
 assert.ok(!report.includes('\\n'));
-Object.assign(sections.W3GwentAIDiagnostics,{build:'0.1.2',enabled:'false',policy_tier:'1',match_mode:'story',
+Object.assign(sections.W3GwentAIDiagnostics,{build:'1.1.0',enabled:'false',policy_tier:'1',match_mode:'story',
 opponent:'<font color="red">Lambert & friends</font>',network:'0',stock:'3',vanilla:'1',greedy:'0',first_error:'bad <tag> & input'});
 report=run('GwaiVerificationText');
-assert.ok(report.includes('AI: Trained network'));assert.ok(report.includes('Requested AI: Stock game AI'));
+assert.ok(report.includes('AI: Trained Opponents'));assert.ok(report.includes('Requested AI: Vanilla game AI'));
 assert.ok(report.includes('&lt;font color="red"&gt;Lambert &amp; friends&lt;/font&gt;'));
 assert.ok(report.includes('First error: bad &lt;tag&gt; &amp; input'));assert.ok(!report.includes('<font'));
 run('GwaiDiagnosticsArchive');
@@ -252,8 +252,8 @@ assert.ok(!archived.includes('<br>'));assert.ok(!archived.includes('&lt;'));asse
 sections.W3GwentAI.GwaiEnabled='false';
 Object.assign(sections.W3GwentAIDiagnostics,{enabled:'true',policy_tier:'3',match_mode:'practice',network:'4',stock:'0',vanilla:'0',opponent:''});
 report=run('GwaiVerificationText');
-assert.ok(report.includes('Current configuration<br>AI: Stock game AI'));
-assert.ok(report.includes('Requested AI: Trained AI (Hard)'));assert.ok(report.includes('Opponent: Not recorded'));
+assert.ok(report.includes('Current configuration (v1.1.0)<br>AI: Vanilla game AI'));
+assert.ok(report.includes('Requested AI: Trained Opponents (Hard)'));assert.ok(report.includes('Opponent: Not recorded'));
 assert.ok(report.includes('Network used'));
 """.replace("BODIES", json.dumps(bodies))
         result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)

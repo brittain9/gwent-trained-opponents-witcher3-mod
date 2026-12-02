@@ -12,8 +12,8 @@ from .bundle import (
     COUNTER_CONTRACT,
     INFORMATION_PROTOCOL,
     SELECTION_RULE,
-    validate_controller,
     _json,
+    validate_controller,
 )
 from .compiler import build_player
 from .inputs import ROOT, descriptor, prepare

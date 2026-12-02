@@ -14,8 +14,8 @@ from .bundle import (
     _header,
     _json,
     _payload,
-    validate_controller,
     serving_identity,
+    validate_controller,
     validate_metadata,
 )
 
@@ -88,33 +88,60 @@ def build_sources(
     if edition == "diagnostic" and diagnostic_mode == "timing-only":
         before = "      var result:Object = GwaiNetPolicy.evaluate("
         after = "         Number(this._settings.temperature),String(data.OBSERVATION_PROFILE_ID),this._actionUniforms,String(this._settings.selector));"
-        if template.count(before) != 1 or template.count(after) != 1:
-            raise SharedBundleError("private model timing seam differs")
-        weights = (
-            "         GwaiNetWeights.load(data),data.OFFSETS,data.WIDTH,data.BLOCKS,"
-        )
-        if template.count(weights) != 1:
-            raise SharedBundleError("private weights timing seam differs")
-        template = template.replace(
-            weights,
-            "         gwaiTimingWeights,data.OFFSETS,data.WIDTH,data.BLOCKS,",
-            1,
-        )
-        template = template.replace(
-            before,
-            '      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"weights_begin",getTimer());\n'
-            "      var gwaiTimingWeights:Vector.<Number> = GwaiNetWeights.load(data);\n"
-            '      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"weights_returned",getTimer());\n'
-            '      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"model_begin",getTimer());\n'
-            + before,
-            1,
-        )
-        template = template.replace(
-            after,
-            after
-            + '\n      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"model_returned",getTimer());',
-            1,
-        )
+        if template.count(before) == 1 and template.count(after) == 1:
+            weights = "         GwaiNetWeights.load(data),data.OFFSETS,data.WIDTH,data.BLOCKS,"
+            if template.count(weights) != 1:
+                raise SharedBundleError("private weights timing seam differs")
+            template = template.replace(
+                weights,
+                "         gwaiTimingWeights,data.OFFSETS,data.WIDTH,data.BLOCKS,",
+                1,
+            )
+            template = template.replace(
+                before,
+                '      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"weights_begin",getTimer());\n'
+                "      var gwaiTimingWeights:Vector.<Number> = GwaiNetWeights.load(data);\n"
+                '      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"weights_returned",getTimer());\n'
+                '      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"model_begin",getTimer());\n'
+                + before,
+                1,
+            )
+            template = template.replace(
+                after,
+                after
+                + '\n      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"model_returned",getTimer());',
+                1,
+            )
+        else:
+            t_before = "         this._evalJob = GwaiTransformer.beginEval("
+            t_weights = "            GwaiNetWeights.load(data),"
+            t_after = "      if(!GwaiTransformer.stepEval(this._evalJob,this._frameBudgetMs)) return false;"
+            if (
+                template.count(t_before) != 1
+                or template.count(t_weights) != 1
+                or template.count(t_after) != 1
+            ):
+                raise SharedBundleError("private model timing seam differs")
+            template = template.replace(
+                t_weights,
+                "            gwaiTimingWeights,",
+                1,
+            )
+            template = template.replace(
+                t_before,
+                '         GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"weights_begin",getTimer());\n'
+                "         var gwaiTimingWeights:Vector.<Number> = GwaiNetWeights.load(data);\n"
+                '         GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"weights_returned",getTimer());\n'
+                '         GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"model_begin",getTimer());\n'
+                + t_before,
+                1,
+            )
+            template = template.replace(
+                t_after,
+                t_after
+                + '\n      GwaiSharedDiagnostic.timingMark(int(this._observation.seat),"model_returned",getTimer());',
+                1,
+            )
     sources = {
         "GwaiTerminalCatalog": (AS3_ROOT / "GwaiTerminalCatalog.as").read_text(
             encoding="utf-8"

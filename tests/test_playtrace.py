@@ -58,7 +58,9 @@ def helper_javascript(*, composed: bool = False) -> str:
     body = source[source.index("{") + 1 : source.rfind("}")]
     body = re.sub(r"private static var", "var", body)
     body = re.sub(r"(?:public|private) static function", "function", body)
-    body = re.sub(r"\)\s*:\s*(?:void|Object|Array|Boolean|String)\s*\{", ") {", body)
+    body = re.sub(
+        r"\)\s*:\s*(?:void|Object|Array|Boolean|String|int)\s*\{", ") {", body
+    )
     body = re.sub(r"\b(\w+)\s*:\s*\*", r"\1", body)
     body = body.replace(":Vector.<CardInstance>", "")
     body = re.sub(
@@ -67,6 +69,7 @@ def helper_javascript(*, composed: bool = False) -> str:
         body,
     )
     body = re.sub(r"catch\((\w+):Error\)", r"catch(\1)", body)
+    body = body.replace(" as Array", "")
     body = body.replace("value is Array", "Array.isArray(value)")
     return body
 

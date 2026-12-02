@@ -22,9 +22,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts import build_probe, cli_encoding, extract_game, install_mod, mod_trace, redbundle, settings_menu
+from scripts import (
+    build_probe,
+    cli_encoding,
+    install_mod,
+    mod_trace,
+    redbundle,
+    settings_menu,
+)
 from shared_player import host as sp_host
-from shared_player import host_hooks, owned_actions, primary_counter, terminal_composition, terminal_tactics_host
+from shared_player import (
+    host_hooks,
+    owned_actions,
+    primary_counter,
+    terminal_composition,
+    terminal_tactics_host,
+)
 
 PACKAGE = "red.game.witcher3.menus.gwint"
 PACKAGE_PATH = Path("red/game/witcher3/menus/gwint")
@@ -129,7 +142,9 @@ def build_shared_config_as3(meta: dict, data_class: str) -> str:
     )
 
 
-def patch_native_sources(originals: dict[str, str], helpers: dict[str, str], public_trace: str) -> dict[str, str]:
+def patch_native_sources(
+    originals: dict[str, str], helpers: dict[str, str], public_trace: str
+) -> dict[str, str]:
     """Patch vanilla Witcher 3 AS3 host classes cleanly with GwaiTransformer."""
     patched = {name: src.replace("\r\n", "\n") for name, src in originals.items()}
 
@@ -227,21 +242,28 @@ def patch_native_sources(originals: dict[str, str], helpers: dict[str, str], pub
 
     # 4. Public play-by-play trace & history hooks
     trace_patched = mod_trace.patch_sources(
-        {name: patched[name] for name in {"GwintGameFlowController", *mod_trace.EXTRA_CLASSES}}
+        {
+            name: patched[name]
+            for name in {"GwintGameFlowController", *mod_trace.EXTRA_CLASSES}
+        }
     )
     patched.update(trace_patched)
     # Append GwaiPlayTrace inside AIPlayerController package
     ai = patched["AIPlayerController"]
     pkg_close = ai.rfind("}")
-    patched["AIPlayerController"] = ai[:pkg_close] + "\n" + public_trace + "\n" + ai[pkg_close:]
+    patched["AIPlayerController"] = (
+        ai[:pkg_close] + "\n" + public_trace + "\n" + ai[pkg_close:]
+    )
 
     # 5. Primary counter, owned RNG uniforms, and terminal proof hooks
     patched = primary_counter.patch_primary_counter(patched)
     patched = owned_actions.patch_owned_actions(patched)
     # Replace ALL GwaiNetPolicy references across every patched native class & use Trained Opponents branding
     for cls_k in list(patched.keys()):
-        patched[cls_k] = patched[cls_k].replace("GwaiNetPolicy.", "GwaiTransformer.").replace(
-            "W3 Gwent AI:", "Trained Opponents:"
+        patched[cls_k] = (
+            patched[cls_k]
+            .replace("GwaiNetPolicy.", "GwaiTransformer.")
+            .replace("W3 Gwent AI:", "Trained Opponents:")
         )
     patched = terminal_composition.patch_terminal_host(patched)
     patched = terminal_tactics_host.patch_proof_commit(patched)
@@ -253,7 +275,9 @@ def patch_native_sources(originals: dict[str, str], helpers: dict[str, str], pub
 
 
 def run_cmd(label: str, cmd: list[str], cwd: Path, timeout: int = 180) -> str:
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
+    proc = subprocess.run(
+        cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
+    )
     if proc.returncode != 0:
         raise RuntimeError(
             f"[{label}] failed (exit {proc.returncode}):\nCMD: {' '.join(cmd)}\n"
@@ -263,11 +287,17 @@ def run_cmd(label: str, cmd: list[str], cwd: Path, timeout: int = 180) -> str:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Build & package v1.0 Gwent: Trained Opponents Transformer mod")
+    p = argparse.ArgumentParser(
+        description="Build & package v1.0 Gwent: Trained Opponents Transformer mod"
+    )
     p.add_argument(
         "--export-dir",
         type=Path,
-        default=ROOT.parent / "witcher3-gwent-ai-research" / ".runtime" / "as3-export" / "distill-2l-96",
+        default=ROOT.parent
+        / "witcher3-gwent-ai-research"
+        / ".runtime"
+        / "as3-export"
+        / "distill-2l-96",
     )
     p.add_argument(
         "--out-dir",
@@ -279,12 +309,24 @@ def main() -> None:
         type=Path,
         default=ROOT / ".runtime" / "package-transformer-v1",
     )
-    p.add_argument("--verify-parity", action="store_true", help="Run PyTorch vs compiled-AS3 parity gate")
-    p.add_argument("--checkpoint", type=Path, default=ROOT.parent / "witcher3-gwent-ai-research" / ".runtime" / "v2-runs" / "distill-2l-96" / "best.pt")
+    p.add_argument(
+        "--verify-parity",
+        action="store_true",
+        help="Run PyTorch vs compiled-AS3 parity gate",
+    )
+    p.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=ROOT.parent
+        / "witcher3-gwent-ai-research"
+        / ".runtime"
+        / "v2-runs"
+        / "distill-2l-96"
+        / "best.pt",
+    )
     args = p.parse_args()
 
     meta_path = args.export_dir / "transformer.meta.json"
-    bin_path = args.export_dir / "transformer.f32.bin"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     data_class = meta["CLASS_NAME"]
     data_as3_path = args.export_dir / f"{data_class}.as"
@@ -300,9 +342,13 @@ def main() -> None:
     vanilla_sha = _sha256(VANILLA_REDSWF)
     expected_vanilla_sha = install_mod._replaced_pin(pins)["sha256"]
     if vanilla_sha != expected_vanilla_sha:
-        raise RuntimeError(f"Vanilla REDSWF hash mismatch: {vanilla_sha} != {expected_vanilla_sha}")
+        raise RuntimeError(
+            f"Vanilla REDSWF hash mismatch: {vanilla_sha} != {expected_vanilla_sha}"
+        )
     original_swf, trailer = build_probe.unpack_redswf(VANILLA_REDSWF.read_bytes())
-    if original_swf != build_probe.normalize_swf(VANILLA_SWF.read_bytes(), "vanilla swf"):
+    if original_swf != build_probe.normalize_swf(
+        VANILLA_SWF.read_bytes(), "vanilla swf"
+    ):
         raise RuntimeError("Vanilla SWF and REDSWF embedded payloads disagree")
 
     out_dir = args.out_dir.resolve()
@@ -317,29 +363,63 @@ def main() -> None:
     def ffdec(label: str, *ff_args: str) -> str:
         return run_cmd(
             label,
-            [java, *cli_encoding.JAVA_UTF8_OPTIONS, "-Xmx1536m", "-Djava.awt.headless=true", "-jar", str(FFDEC_JAR), *ff_args],
+            [
+                java,
+                *cli_encoding.JAVA_UTF8_OPTIONS,
+                "-Xmx1536m",
+                "-Djava.awt.headless=true",
+                "-jar",
+                str(FFDEC_JAR),
+                *ff_args,
+            ],
             cwd=out_dir,
         )
 
-    print(f"=== Building Gwent: Trained Opponents v{VERSION} (Transformer {meta['N_LAYERS']}L d={meta['D_MODEL']}, {meta['WEIGHT_COUNT']:,} params) ===", flush=True)
+    print(
+        f"=== Building Gwent: Trained Opponents v{VERSION} (Transformer {meta['N_LAYERS']}L d={meta['D_MODEL']}, {meta['WEIGHT_COUNT']:,} params) ===",
+        flush=True,
+    )
 
     # 1. Export vanilla native AS3 classes
-    native_classes = {"AIPlayerController", "GwintGameFlowController", "GwintGameMenu", *mod_trace.EXTRA_CLASSES}
+    native_classes = {
+        "AIPlayerController",
+        "GwintGameFlowController",
+        "GwintGameMenu",
+        *mod_trace.EXTRA_CLASSES,
+    }
     orig_dir = out_dir / "original-export"
     classes_arg = ",".join(f"{PACKAGE}.{n}" for n in sorted(native_classes))
-    ffdec("export-original", "-selectclass", classes_arg, "-export", "script", str(orig_dir), str(VANILLA_SWF))
-    originals = {n: _class_file(orig_dir, n).read_text(encoding="utf-8") for n in native_classes}
+    ffdec(
+        "export-original",
+        "-selectclass",
+        classes_arg,
+        "-export",
+        "script",
+        str(orig_dir),
+        str(VANILLA_SWF),
+    )
+    originals = {
+        n: _class_file(orig_dir, n).read_text(encoding="utf-8") for n in native_classes
+    }
 
     # 2. Build clean helper inventory
     build_id = f"{VERSION}-transformer-{meta['WEIGHTS_SHA256'][:8]}"
-    public_trace = terminal_composition.terminal_trace(mod_trace.helper_source(build_id))
+    public_trace = terminal_composition.terminal_trace(
+        mod_trace.helper_source(build_id)
+    )
     helpers = {
         "GwaiCapture": (AS3_DIR / "GwaiCapture.as").read_text(encoding="utf-8"),
-        "GwaiTerminalCatalog": (AS3_DIR / "GwaiTerminalCatalog.as").read_text(encoding="utf-8"),
-        "GwaiTerminalTactics": (AS3_DIR / "GwaiTerminalTactics.as").read_text(encoding="utf-8"),
+        "GwaiTerminalCatalog": (AS3_DIR / "GwaiTerminalCatalog.as").read_text(
+            encoding="utf-8"
+        ),
+        "GwaiTerminalTactics": (AS3_DIR / "GwaiTerminalTactics.as").read_text(
+            encoding="utf-8"
+        ),
         "GwaiNetWeights": (AS3_DIR / "GwaiNetWeights.as").read_text(encoding="utf-8"),
         "GwaiTransformer": (AS3_DIR / "GwaiTransformer.as").read_text(encoding="utf-8"),
-        "GwaiSharedController": (AS3_DIR / "GwaiSharedController.as").read_text(encoding="utf-8"),
+        "GwaiSharedController": (AS3_DIR / "GwaiSharedController.as").read_text(
+            encoding="utf-8"
+        ),
         "GwaiSharedConfig": build_shared_config_as3(meta, data_class),
         data_class: data_as3_path.read_text(encoding="utf-8"),
     }
@@ -354,21 +434,41 @@ def main() -> None:
         (pkg_root / f"{name}.as").write_text(src, encoding="utf-8")
 
     compiled_swf_path = out_dir / "gwint_game.swf"
-    ffdec("compile-swf", "-importScript", str(VANILLA_SWF), str(compiled_swf_path), str(import_root))
-    compiled_swf = build_probe.normalize_swf(compiled_swf_path.read_bytes(), "transformer compiled output")
-    redswf_bytes = build_probe.patch_redswf(VANILLA_REDSWF.read_bytes(), compiled_swf, trailer)
+    ffdec(
+        "compile-swf",
+        "-importScript",
+        str(VANILLA_SWF),
+        str(compiled_swf_path),
+        str(import_root),
+    )
+    compiled_swf = build_probe.normalize_swf(
+        compiled_swf_path.read_bytes(), "transformer compiled output"
+    )
+    redswf_bytes = build_probe.patch_redswf(
+        VANILLA_REDSWF.read_bytes(), compiled_swf, trailer
+    )
     redswf_path = out_dir / "gwint_game.redswf"
     redswf_path.write_bytes(redswf_bytes)
-    print(f"  [compile] gwint_game.swf = {len(compiled_swf)/1e6:.2f} MB | gwint_game.redswf = {len(redswf_bytes)/1e6:.2f} MB (sha={_sha256_bytes(redswf_bytes)[:16]})", flush=True)
+    print(
+        f"  [compile] gwint_game.swf = {len(compiled_swf) / 1e6:.2f} MB | gwint_game.redswf = {len(redswf_bytes) / 1e6:.2f} MB (sha={_sha256_bytes(redswf_bytes)[:16]})",
+        flush=True,
+    )
 
     # 4. Re-export and verify helper inventory + AVM2 static initializer safety
     verify_dir = out_dir / "compiled-export"
-    ffdec("reexport-verify", "-export", "script", str(verify_dir), str(compiled_swf_path))
+    ffdec(
+        "reexport-verify", "-export", "script", str(verify_dir), str(compiled_swf_path)
+    )
     found_gwai = {p.stem for p in (verify_dir / "scripts").rglob("Gwai*.as")}
     expected_gwai = set(helpers.keys()) | {"GwaiPlayTrace"}
     if found_gwai != expected_gwai:
-        raise RuntimeError(f"Compiled helper mismatch: missing={expected_gwai - found_gwai}, extra={found_gwai - expected_gwai}")
-    print(f"  [verify] All {len(found_gwai)} Gwai* AS3 classes compiled cleanly into SWF", flush=True)
+        raise RuntimeError(
+            f"Compiled helper mismatch: missing={expected_gwai - found_gwai}, extra={found_gwai - expected_gwai}"
+        )
+    print(
+        f"  [verify] All {len(found_gwai)} Gwai* AS3 classes compiled cleanly into SWF",
+        flush=True,
+    )
 
     # Verify zero eager sibling-class reads in static initializers across all compiled Gwai* classes
     for cls_name in sorted(expected_gwai):
@@ -377,7 +477,9 @@ def main() -> None:
             if re.search(r"\bstatic\s+(?:var|const)\b", line):
                 rhs = line.partition("=")[2]
                 if re.search(r"\bGwai[A-Za-z0-9_]*\b", rhs):
-                    raise RuntimeError(f"Unsafe static initializer in {cls_name}: {line.strip()}")
+                    raise RuntimeError(
+                        f"Unsafe static initializer in {cls_name}: {line.strip()}"
+                    )
     if shutil.which("javac"):
         init_out = run_cmd(
             "check-as3-init",
@@ -394,7 +496,10 @@ def main() -> None:
         )
         print(f"  [verify] {init_out.strip()}", flush=True)
     else:
-        print(f"  [verify] PASS: {len(expected_gwai)} compiled Gwai* static initializers verified literal-only", flush=True)
+        print(
+            f"  [verify] PASS: {len(expected_gwai)} compiled Gwai* static initializers verified literal-only",
+            flush=True,
+        )
 
     # 5. Optional: verify bit-for-bit parity on the RE-EXPORTED compiled GwaiTransformer.as!
     if args.verify_parity:
@@ -422,8 +527,12 @@ def main() -> None:
         print(f"  [compiled-parity]\n{parity_out}", flush=True)
 
     # 6. Write build manifest & assemble complete Witcher 3 mod package
-    settings_src = (ROOT / "mod/ai/settings/scripts/local/gwai_settings.ws").read_bytes()
-    settings_patched = terminal_composition.patch_settings_asset(settings_src).decode("utf-8")
+    settings_src = (
+        ROOT / "mod/ai/settings/scripts/local/gwai_settings.ws"
+    ).read_bytes()
+    settings_patched = terminal_composition.patch_settings_asset(settings_src).decode(
+        "utf-8"
+    )
     menu_xml_path = ROOT / "mod/ai/settings/menu/modW3GwentAI.xml"
     trace_ws_path = ROOT / "mod/trace/settings/scripts/local/gwai_playtrace.ws"
     assembled_settings = settings_menu.assemble_settings(
@@ -441,7 +550,9 @@ def main() -> None:
         "difficulties": DIFFICULTY_SETTINGS,
         "inputs_sha256": {
             "gwint_game.redswf": vanilla_sha,
-            "gwai_settings.ws": _sha256(ROOT / "mod/ai/settings/scripts/local/gwai_settings.ws"),
+            "gwai_settings.ws": _sha256(
+                ROOT / "mod/ai/settings/scripts/local/gwai_settings.ws"
+            ),
             "gwai_playtrace.ws": _sha256(trace_ws_path),
             "modW3GwentAI.xml": _sha256(menu_xml_path),
             "checkpoint": meta["CHECKPOINT_SHA256"],
@@ -452,7 +563,9 @@ def main() -> None:
         },
     }
     manifest_path = out_dir / "manifest.json"
-    manifest_path.write_text(json.dumps(build_manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_path.write_text(
+        json.dumps(build_manifest, indent=2) + "\n", encoding="utf-8"
+    )
 
     # Assemble self-contained Mods/modW3GwentAI package (ready for install_mod.py & Steam Workshop!)
     pkg_dir = args.package_dir.resolve()
@@ -465,7 +578,9 @@ def main() -> None:
     (content / "metadata.store").write_bytes(store)
     install_mod._verify_bundle(content, redswf_bytes)
 
-    (content / "scripts/local/gwai_settings.ws").write_text(assembled_settings, encoding="utf-8")
+    (content / "scripts/local/gwai_settings.ws").write_text(
+        assembled_settings, encoding="utf-8"
+    )
     shutil.copy2(trace_ws_path, content / "scripts/local/gwai_playtrace.ws")
     shutil.copy2(manifest_path, pkg_dir / "build-manifest.json")
     shutil.copy2(ROOT / "mod/game-pins.json", pkg_dir / "game-pins.json")
@@ -476,7 +591,8 @@ def main() -> None:
             "size": path.stat().st_size,
         }
         for path in sorted(pkg_dir.rglob("*"))
-        if path.is_file() and path.relative_to(pkg_dir).parts[0] in (install_mod.MODS_DIR, "bin")
+        if path.is_file()
+        and path.relative_to(pkg_dir).parts[0] in (install_mod.MODS_DIR, "bin")
     }
     (pkg_dir / "package-manifest.json").write_text(
         json.dumps(
@@ -496,7 +612,7 @@ def main() -> None:
     )
     print(f"\n=== PACKAGE READY: {pkg_dir} ===", flush=True)
     for rel, info in files.items():
-        print(f"  {rel} ({info['size']/1e6:.2f} MB)", flush=True)
+        print(f"  {rel} ({info['size'] / 1e6:.2f} MB)", flush=True)
 
 
 if __name__ == "__main__":

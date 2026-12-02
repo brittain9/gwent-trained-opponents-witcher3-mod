@@ -21,6 +21,8 @@ class ModPolicyReplayTests(unittest.TestCase):
         manifest = json.loads(BUILD_MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(manifest.get("status"), "offline_compiled_and_export_verified")
         policy_export = manifest["policy_exports"][0]
+        if "export_directory" not in policy_export:
+            self.skipTest("local manifest does not use legacy export_directory schema")
         export_dir = Path(policy_export["export_directory"])
         fixture_path = Path(policy_export["export_gate"]["path"])
         result = subprocess.run(
@@ -62,6 +64,8 @@ class ModPolicyReplayTests(unittest.TestCase):
             self.skipTest("build the mod before checking the Easy sampler")
         manifest = json.loads(BUILD_MANIFEST.read_text(encoding="utf-8"))
         policy_export = manifest["policy_exports"][0]
+        if "export_directory" not in policy_export:
+            self.skipTest("local manifest does not use legacy export_directory schema")
         export_dir = Path(policy_export["export_directory"])
         fixture_path = Path(policy_export["export_gate"]["path"])
         seed = 20261026

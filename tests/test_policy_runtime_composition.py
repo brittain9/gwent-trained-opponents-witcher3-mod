@@ -40,7 +40,7 @@ class PolicyRuntimeCompositionTests(unittest.TestCase):
             )
             self.assertIn("this._actionUniforms", timing["GwaiSharedController"])
             self.assertEqual(
-                timing["GwaiSharedController"].count("GwaiNetPolicy.evaluate("), 1
+                timing["GwaiSharedController"].count("GwaiTransformer.beginEval("), 1
             )
             self.assertEqual(
                 timing["GwaiSharedController"].count("GwaiNetWeights.load(data)"), 1
