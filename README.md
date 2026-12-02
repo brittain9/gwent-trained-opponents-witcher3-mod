@@ -19,7 +19,7 @@
 3. Load any save and play Gwent (enabled by default).
 
 ### Nexus Mods / Vortex / Manual (GitHub Releases)
-1. Download `GwentTrainedOpponents-v1.1.0.zip` from [GitHub Releases](https://github.com/brittain9/gwent-ai-witcher3-mod/releases/tag/v1.1.0).
+1. Download `GwentTrainedOpponents-v1.1.0.zip` from [GitHub Releases](https://github.com/brittain9/gwent-trained-opponents-witcher3-mod/releases/tag/v1.1.0).
 2. Install with Vortex / Witcher 3 Mod Manager, or extract `Mods/modW3GwentAI` directly into your Witcher 3 folder.
 
 See [Installation & Controls](docs/install.md) for the full mod menu reference, troubleshooting, and removal steps.
