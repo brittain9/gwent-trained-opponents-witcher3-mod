@@ -1,70 +1,73 @@
-# Benchmarks & Evaluation
+# Benchmarks & Evaluation (`v1.1.0`)
 
-All benchmarks below measure **full best-of-three Gwent matches** in a rules-verified Rust simulator of The Witcher 3 Gwent engine, using **fixed, held-out, seat-swapped physical deals** (each deal is played twice with seats and decks swapped, canceling both first-player and draw variance). A draw counts as `0.5` wins.
+All benchmarks below measure **full best-of-three Gwent matches** in a rules-verified Rust simulator of The Witcher 3 Gwent engine, using **fixed, held-out, seat-swapped physical deals** (each deal is played twice with seats and decks swapped, canceling both first-player and draw variance). A draw counts as `0.5` wins. Confidence intervals are 95% paired bootstrap intervals.
 
 None of the held-out evaluation decks or unseen procedural decks were used during training or distillation.
 
 ---
 
-## 1. Deployed v1.0 Native Mod (`318k` Model, Zero Search)
+## 1. Deployed v1.1.0 Native Mod (`725k` Model, `3L d=128 h=4`)
 
-Measurements for the exact **`Tiny-2L-96`** (`318,280` parameters, `1.27 MB` float32) weights shipped in `v1.0.0`, running **pure zero-search neural inference** *(before adding the in-game `GwaiTerminalTactics` round-closing solver)*:
+Measurements for the exact **`v11-3l-128`** (`724,872` actor parameters, `2.90 MB` float32) weights shipped in `v1.1.0` *(before adding the in-game 2- and 3-card `GwaiTerminalTactics` post-pass lethal closure solver)*:
 
-### Balanced Held-Out 5-Faction Competitive Suite (`400` paired games per matchup)
-| Matchup | Score | W / D / L | Elo Delta |
-| :--- | :---: | :---: | :---: |
-| **v1.0 Hard (`T=0.0`)** vs. **Vanilla Opponent** | **`87.12%`** *(`87.33%` on 300g)* | - (`400g`) | **`+332.2`** |
-| **v1.0 Hard (`T=0.0`)** vs. **16.2M Teacher Ensemble (Pure)** | **`49.50%`** `[47.00, 52.00]` | `193 / 10 / 197` | **`-3.5`** *(~99% retention at 51x compression)* |
+### Balanced Held-Out 5-Faction & Unseen 20-Deck Procedural Suites (`500` paired games each)
 
-### 100% Unseen 20-Deck Procedural Suite (`400` paired games per matchup)
-| Matchup | Score | W / D / L | Elo Delta |
-| :--- | :---: | :---: | :---: |
-| **v1.0 Hard (`T=0.0`)** vs. **Vanilla Opponent** | **`77.00%`** | - (`400g`) | **`+209.9`** |
-| **v1.0 Hard (`T=0.0`)** vs. **16.2M Teacher Ensemble (Pure, Same-Deck Mirrors)** | **`48.25%`** `[45.75, 50.75]` | `183 / 20 / 197` | **`-12.2`** |
+| Matchup | `v1.0.0` (`318k`) | **`v1.1.0` Hard (`725k`)** | 95% CI | Elo Delta |
+| :--- | :---: | :---: | :---: | :---: |
+| **Hard vs. Built-In AI (`held_out`)** | `86.20%` | **`86.70%`** | `[83.8, 89.4]` | **`+325.7`** |
+| **Hard vs. V1 Prototype (`held_out`)** | `63.10%` | **`64.60%`** | `[61.2, 68.0]` | **`+104.5`** |
+| **Hard vs. Built-In AI (`unseen procedural`)** | `78.10%` | **`78.20%`** | `[75.1, 81.4]` | **`+221.9`** |
+| **Hard vs. V1 Prototype (`unseen procedural`)** | `64.90%` | **`67.50%`** | `[64.2, 70.8]` | **`+127.0`** |
+| **Hard vs. 26.9M V2.7 Pure Teacher (`held_out`)** | `50.10%` | **`51.90%`** | - | **`+13.2`** |
+| **Hard vs. `v1.0.0` (`held_out` / `procedural`)** | `50.0% / 50.0%` | **`51.20% / 50.20%`** | - | Sweeps both |
 
-### All 50 Hard Campaign NPC Rosters (`196` matched deals, NPC seat)
-Evaluated with each controller playing the exact campaign NPC seat across all 50 Hard Practice rosters against a fixed strong human-role baseline on identical physical deals:
+### All 50 Hard Campaign NPC Rosters (`196` matched deals, exact vanilla NPC decks)
 
-| Controller in NPC Seat | Match Score (95% CI) | Delta vs. Vanilla |
+| Controller in NPC Seat | Match Score (95% CI) | Delta vs. Built-In AI |
 | :--- | :---: | :---: |
-| **Vanilla Opponent** | `25.00%` | baseline |
-| **Earlier Prototype MLP (`1.98M` flat MLP)** | `29.34%` | `+4.34 pp` |
-| **v1.0 Native Model (`318k`, Hard)** | **`38.27%`** `[31.89, 44.90]` | **`+13.27 pp`** |
-| **Offline 16.2M Teacher Ensemble (Pure)** | `39.29%` | `+14.29 pp` |
+| **Built-In Vanilla AI** | `25.00%` | baseline |
+| **Earlier Prototype MLP (`1.98M`)** | `29.34%` | `+4.34 pp` |
+| **`v1.0.0` Native Model (`318k`, Hard)** | `38.27%` `[31.9, 44.9]` | `+13.27 pp` |
+| **`v1.1.0` Native Model (`725k`, Hard)** | **`40.31%`** `[33.7, 46.9]` | **`+15.31 pp`** |
 
----
+### Modded-Card Resilience (25% Card IDs Masked to Unknown `vid=0`, Live Stats Intact)
 
-## 2. Calibrated Difficulty Ladder (`300` paired games per tier, `held_out`)
-
-| Witcher 3 Difficulty | Sampling Temp | vs. Vanilla Opponent | Elo vs. Vanilla |
+| Suite | `v1.0.0` (`318k`) | **`v1.1.0` (`725k`, card-ID dropout)** | Drop vs. Full Known IDs |
 | :--- | :---: | :---: | :---: |
-| **Hard** | `T = 0.00` | **`87.33%`** | **`+335.4`** |
-| **Normal** | `T = 2.60` *(interp. `2.3->2.8`)* | **`~81.2%`** | **`+255`** |
-| **Easy** | `T = 4.20` | **`~70%`** | **`+150`** |
-
-*(Exact measured sweep points on `Tiny-2L-96`: `T=0.00 -> 87.33%`, `T=1.80 -> 82.33%`, `T=2.30 -> 82.00%`, `T=2.80 -> 80.83%`, `T=3.50 -> 77.17%`.)*
+| **`held_out` vs. Built-In AI** | `82.00%` (`-4.20 pp`) | **`85.40%`** (`+306.8 Elo`) | `-1.30 pp` |
+| **`unseen procedural` vs. Built-In AI** | - | **`78.10%`** (`+220.9 Elo`) | **`-0.10 pp`** |
 
 ---
 
-## 3. Offline Teacher Context
+## 2. Calibrated Difficulty Ladder (`500` paired games per tier)
 
-For context on the larger offline self-play and search teacher that `v1.0` was distilled from:
-- **Unseen 20-deck procedural (with search):** **`81.25%`** `[76.50, 85.75]` (`+254.7 Elo`) vs. vanilla opponent.
-- **Competitive `held_out` (with search):** **`88.00%`** `[84.00, 92.00]` (`+346.1 Elo`) vs. vanilla opponent.
-- **Dedicated best-response exploiter audit:** Against an adversarial RL exploiter trained specifically to beat it on `held_out`, the pure teacher held **`50.33%`** (`0%` measurable exploitability), and with search beat its own exploiter **`58.13%`** `[51.56, 64.38]` (`+57.0 Elo`).
+| Witcher 3 Difficulty | Held-Out vs. Built-In AI | Unseen Proc vs. Built-In AI | 50-Hard Campaign | Blunders / 100g (Self-Scorch / Opp-Clear / Suicidal R3 Pass) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Easy** (`T=7.2`, blunder guard ON) | **`47.00%`** `[43.2, 50.6]` (-20.9 Elo) | **`39.20%`** | **`17.86%`** | **`0.00 / 0.00 / 0.00`** |
+| **Normal** (`T=5.2, d=9.5`, blunder guard ON) | **`72.70%`** `[69.5, 76.0]` (+170.1 Elo) | **`64.60%`** | **`27.30%`** | **`0.00 / 0.00 / 0.00`** |
+| **Hard** (`T=0.0`, exact 1-3-card closure ON) | **`86.70%`** `[83.8, 89.4]` (+325.7 Elo) | **`78.20%`** | **`40.31%`** | **`0.00 / 0.15 / 1.15`** |
+
+**Direct Head-to-Head Ladder (`500` paired games each):**
+- **Normal vs. Easy:** **`68.30%`** `[65.1, 71.6]` (**`+133.3 Elo`**)
+- **Hard vs. Normal:** **`69.10%`** `[66.0, 72.3]` (**`+139.8 Elo`**)
+- **Hard vs. Easy:** **`82.30%`** `[79.4, 85.3]` (**`+267.0 Elo`**)
+
+See [Difficulty Design](difficulty-design.md) for the full Northern Realms Early/Mid/Late playthrough human win-rate matrix.
 
 ---
 
-## 4. Compiled ActionScript 3 Parity & Build Identity
+## 3. Near-Equilibrium Exploitability Audit
 
-- **Shipped weight tensor SHA-256:** `ca0ddfc042bedd88...` (`318,280` float32 params = `1,273,120` bytes).
-- **Compiled `gwint_game.redswf`:** `13.59 MB` (`+1.31 MB` over vanilla); packed `blob0.bundle`: **`9.13 MB`**.
-- **Compiled AS3 vs. PyTorch Parity:** **60 / 60 (`100.0%`) exact argmax agreement** directly on the `GwaiTransformer.as` source re-exported from the compiled `gwint_game.swf`, with **`0.0`** numerical difference between synchronous and 21-slice frame-sliced execution.
+Two independent Best-Response RL Exploiters were trained directly against the frozen `v1.1.0` `725k` AS3 Champion on held-out decks:
+
+| Exploiter | Targeted Training Games | Exploiter Score vs. `v1.1.0` (`400g`) | 95% CI | Exploitability |
+| :--- | :---: | :---: | :---: | :---: |
+| **Same-Size (`3L-128`) Warm-Started RL Exploiter** | `41,237` | **`46.00%`** (-27.9 Elo) | `[42.5, 49.3]` | **`-4.00 pp`** |
+| **15x Larger `10.74M` 8-Layer Grandmaster RL Exploiter** | `20,637` | **`47.25%`** (-19.1 Elo) | `[44.4, 50.1]` | **`-2.75 pp`** |
 
 ---
 
-## 5. Honest Limits
-
-- Simulator scores isolate decision quality under equal or standardized decks. In an actual Witcher 3 playthrough, your card collection vs. an NPC's deck still heavily shapes outcomes.
-- The built-in ActionScript 3 model performs zero lookahead tree search during play (trading ~`60-80 Elo` of search depth for fast native moves and 1-click Steam Workshop installation).
-- While much stronger and cleaner than the vanilla opponent, the model is still fallible and does not claim unbeatable or mathematically perfect play against skilled human players.
+## 4. Compiled-SWF Verification (`v1.1.0`)
+- **PyTorch vs. Re-Exported Compiled SWF (`GwaiTransformer.as`):** **100 / 100 exact argmax agreement**, `0.0` frame-slice vs. sync drift.
+- **Static Initializer Audit:** All 9 compiled `Gwai*` classes verified literal-only AVM2 static initializers.
+- **Functional & Mod-Compat Tests on Re-Exported SWF:** Custom unknown `template_id=99999` native play, alien custom effect fallback, rebalanced card live-stat shift, 0% blunder-guard leak, 2- and 3-card exact post-pass lethal closure, and deduplicated Mod Menu assembly all passed.

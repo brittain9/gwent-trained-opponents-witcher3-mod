@@ -36,7 +36,6 @@ function GwaiSettingsInitialize() : void
     {
         cfg.SetRawConfigValueByStr("W3GwentAI", "GwaiDevOpponent", "0");
     }
-
 }
 
 function GwaiPracticeAI() : int
@@ -56,7 +55,6 @@ function GwaiGwentDifficulty() : int
     return difficulty;
 }
 
-// Fun features are opt-in: a missing or unknown value is off.
 function GwaiSettingsNormalizeOff(cfg : CInGameConfigWrapper, id : string) : void
 {
     var raw : string = cfg.GetRawConfigValueByStr("W3GwentAI", id);
@@ -137,6 +135,7 @@ function GwaiMenuAppend(storage : CScriptedFlashValueStorage, entries : CScripte
 {
     var mods : CScriptedFlashObject;
     var page : CScriptedFlashObject;
+    var existing : CScriptedFlashObject;
     var pages : CScriptedFlashArray;
     var controls : CScriptedFlashArray;
     var generatedControls : CScriptedFlashArray;
@@ -165,6 +164,14 @@ function GwaiMenuAppend(storage : CScriptedFlashValueStorage, entries : CScripte
         entries.PushBackFlashObject(mods);
     }
     pages = mods.GetMemberFlashArray("subElements");
+    for (index = 0; index < pages.GetLength(); index += 1)
+    {
+        existing = pages.GetElementFlashObject(index);
+        if (existing && existing.GetMemberFlashString("id") == "gwai_trained_opponents")
+        {
+            return;
+        }
+    }
     page = storage.CreateTempFlashObject();
     page.SetMemberFlashString("id", "gwai_trained_opponents");
     page.SetMemberFlashString("label", "Gwent: Trained Opponents");
@@ -242,8 +249,6 @@ function OnCancelOptionValueChange(groupId : int, optionName : name)
     return wrappedMethod(groupId, optionName);
 }
 
-// Use the game's test-match route, without entering an NPC's quest or wager.
-// The deck builder keeps the player's existing collection and selected deck.
 @wrapMethod(CR4IngameMenu)
 function OnButtonClicked(groupId : int, optionName : name)
 {
@@ -291,8 +296,6 @@ function OnButtonClicked(groupId : int, optionName : name)
     return true;
 }
 
-// Native testMatch suppresses a fade, not result or tutorial writes. Keep the
-// manager's previous state until practice ends, including deck-builder cancel.
 @addField(CR4GwintManager) var gwaiDevActive : bool;
 @addField(CR4GwintManager) var gwaiDevOldState : EMinigameState;
 @addField(CR4GwintManager) var gwaiDevOldTutorial : bool;
@@ -441,7 +444,7 @@ function GwaiDiagnosticsInitialize() : void
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "first_error", "");
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "last_error", "");
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "vanilla_difficulty", IntToString(FactsQueryLatestValue('gwent_difficulty')));
-    cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "build", "1.0.0");
+    cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "build", "1.1.0");
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "practice", IntToString(theGame.GetGwintManager().gwaiDevAI));
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "policy_tier", IntToString(policyTier));
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "opponent", opponent);
@@ -451,20 +454,20 @@ function GwaiDiagnosticsInitialize() : void
 function GwaiDifficultyLabel(tier : int) : string
 {
     if (tier <= 1) { return "Easy"; }
-    if (tier == 2) { return "Medium"; }
+    if (tier == 2) { return "Normal"; }
     return "Hard";
 }
 
 function GwaiCurrentConfigurationText(separator : string) : string
 {
-    var text : string = "Current configuration";
+    var text : string = "Current configuration (v1.1.0)";
     if (GwaiSettingsEnabled())
     {
-        text += separator + "AI: Trained network";
+        text += separator + "AI: Trained Opponents";
     }
     else
     {
-        text += separator + "AI: Stock game AI";
+        text += separator + "AI: Vanilla game AI";
     }
     text += separator + "Gwent difficulty: " + GwaiDifficultyLabel(GwaiGwentDifficulty()) + " (game setting)";
     return text;
@@ -500,12 +503,12 @@ function GwaiLatestMatchText(separator : string, richText : bool) : string
     {
         return text + separator + "No match recorded yet.";
     }
-    if (enabled == "false") { selected = "Stock game AI"; }
+    if (enabled == "false") { selected = "Vanilla game AI"; }
     if (enabled == "true")
     {
         selected = "Trained Opponents (" + GwaiDifficultyLabel(StringToInt(cfg.GetRawConfigValueByStr("W3GwentAIDiagnostics", "policy_tier"), 3)) + ")";
     }
-    if (stock > 0 && network == 0 && vanilla == 0 && greedy == 0) { status = "Stock AI only"; }
+    if (stock > 0 && network == 0 && vanilla == 0 && greedy == 0) { status = "Vanilla AI only"; }
     if (network == 0 && (vanilla > 0 || greedy > 0)) { status = "Fallback AI used; no network choice recorded"; }
     if (network > 0) { status = "Network used"; }
     if (network > 0 && (vanilla > 0 || greedy > 0)) { status = "Network used, with fallbacks"; }
@@ -535,7 +538,6 @@ function GwaiDiagnosticsArchive() : void
     cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "history_next", IntToString((next + 1) % 8));
 }
 
-// Always collect integration failures, even when visual signals are off.
 @addMethod(CR4GwintGameMenu) event OnW3GwentAIDiagnostic(kind : string, detail : string)
 {
     var cfg : CInGameConfigWrapper = theGame.GetInGameConfigWrapper();
@@ -556,8 +558,6 @@ function GwaiDiagnosticsArchive() : void
         }
         cfg.SetRawConfigValueByStr("W3GwentAIDiagnostics", "last_error", message);
     }
-    // Flush the first observation of each source; later turns stay in memory
-    // until match close. An interrupted test still leaves its first failure.
     if (count == 0)
     {
         theGame.SaveUserSettings();

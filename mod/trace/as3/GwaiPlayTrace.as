@@ -6,6 +6,7 @@ internal class GwaiPlayTrace
    private static var pending:Object = null;
    private static var publicHistory:Array = [];
    private static var knownHands:Array = [[],[]];
+   private static var passedSeats:Array = [false,false];
    private static var recordedRounds:int = 0;
    private static var lastActionPending:Object = null;
 
@@ -72,9 +73,10 @@ internal class GwaiPlayTrace
                score_opp:int(res.getPlayerScore(CardManager.PLAYER_2)),
                hand_actor:h0,
                hand_opp:h1,
-               opp_passed:false
+               opp_passed:true
             });
             recordedRounds = played;
+            passedSeats = [false,false];
          }
       }
    }
@@ -87,6 +89,7 @@ internal class GwaiPlayTrace
       pending = null;
       publicHistory = [];
       knownHands = [[],[]];
+      passedSeats = [false,false];
       recordedRounds = 0;
       lastActionPending = null;
       if(!enabled) return;
@@ -98,8 +101,6 @@ internal class GwaiPlayTrace
       emit(record);
    }
 
-   // Retain identities only until native effects finish; do not expose a selected
-   // card from the AI's hand before it has actually been played.
    public static function actionStarted(seat:int, transaction:CardTransaction) : void
    {
       var rec:Object = transactionRecord(transaction);
@@ -144,11 +145,11 @@ internal class GwaiPlayTrace
                hand_opp:hOpp,
                opp_passed:oppP
             });
-            // Remove played card from known hand if tracked; add decoyed target to known hand
+            // Remove played card from known hand if tracked; add decoyed target (vanilla or modded) to known hand
             var kh:Array = knownHands[aSeat] as Array;
             var remIdx:int = kh.indexOf(tid);
             if(remIdx >= 0) kh.splice(remIdx,1);
-            if(tid == 0 && tx != null && tx.target != null)
+            if(tx != null && tx.target != null)
             {
                kh.push(int(tx.target.template_id));
             }
@@ -172,8 +173,6 @@ internal class GwaiPlayTrace
       if(!active) return;
       active = false;
       pending = null;
-      // This route must work even if the record encoder itself failed. Do not
-      // try to serialize another event from an encoder-error handler.
       var detail:String = site + ": public trace failed";
       try
       {
@@ -198,6 +197,8 @@ internal class GwaiPlayTrace
       try
       {
          var oSeat:int = seat == 0 ? 1 : 0;
+         var oppHadPassed:Boolean = Boolean(passedSeats[oSeat]);
+         passedSeats[seat] = true;
          var hAct:int = manager.getCardInstanceList(CardManager.CARD_LIST_LOC_HAND,seat).length;
          var hOpp:int = manager.getCardInstanceList(CardManager.CARD_LIST_LOC_HAND,oSeat).length;
          publicHistory.push({
@@ -210,7 +211,7 @@ internal class GwaiPlayTrace
             score_opp:int(manager.currentPlayerScores[oSeat]),
             hand_actor:hAct,
             hand_opp:hOpp,
-            opp_passed:false
+            opp_passed:oppHadPassed
          });
          syncRoundResults(manager);
       }
@@ -222,8 +223,6 @@ internal class GwaiPlayTrace
 
    public static function choice(seat:int, kind:String) : void
    {
-      // Choices may concern hidden discards or cards drawn from a deck. The
-      // public board at the next stable state records only revealed outcomes.
       emit({event:"choice",seat:seat,choice:kind});
    }
 
@@ -232,8 +231,6 @@ internal class GwaiPlayTrace
       if(!active) return;
       var record:Object = {event:"decision_source",source:source};
       if(selection != null) record.selection = selectionRecord(selection);
-      // The detail may name a selected card which is still private. Preserve
-      // only a boundary-stage label and the standard runtime error identifier.
       if(source == "vanilla" || source == "greedy")
       {
          var errorMatch:Array = /(?:ReferenceError|TypeError|VerifyError|Error)(?:\s*:\s*Error)?\s*#\d+/.exec(detail);
@@ -336,9 +333,6 @@ internal class GwaiPlayTrace
       }
    }
 
-   // Native Flash JSON availability is unverified. This writer accepts only the
-   // null/Boolean/finite-number/string/array/plain-object payloads created above.
-   // Non-ASCII UTF-16 units are escaped so native settings chunks stay ASCII.
    private static function encodeValue(value:*, depth:int) : String
    {
       if(depth > 32) throw new Error("public trace nesting limit");
@@ -396,8 +390,6 @@ internal class GwaiPlayTrace
       }
       catch(traceError:Error)
       {
-         // failed() deactivates before its plain callback. A failed error
-         // callback therefore stops here without a retry or recursion loop.
          failed(traceError,"dispatch");
       }
    }

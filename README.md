@@ -1,69 +1,61 @@
 # Gwent: Trained Opponents
 
-**A tougher, smarter, strictly fair Gwent opponent running 100% locally inside The Witcher 3.**
+**Make every game of Witcher 3 Gwent feel like playing a sharp, thoughtful human opponent.**
 
-Your Witcher 3 Gwent opponents are now trained on over **4.5 million games of self-play**.
+**Gwent: Trained Opponents** replaces the built-in Gwent AI across The Witcher 3 with a strictly fair neural network trained through over **5 million games of self-play**. Opponents protect card advantage, time Spies and Decoys carefully, know when to pass Round 1 or 2, use Weather and Scorch cleanly, and close out tight Round 3 endgames.
 
-**Gwent: Trained Opponents** replaces the vanilla Gwent logic across **every Story and Practice opponent** with a dedicated neural network running locally inside the game. It plays like a real Gwent player (card advantage, Spy and Decoy timing, Round 2 passes, Scorch and Weather discipline, sharp Round 3 endgames), never cheats or peeks at your hand, and installs in **1 click on Steam Workshop**.
-
-- **Plays fair:** Never reads your hand or deck order. It only sees what a human opponent can legally see: its own hand, its own remaining deck, the public board, graveyards, and public play history.
-- **100% local & offline (9.1 MB):** Everything runs directly inside Witcher 3's Gwent screen. No internet connection, no background app, and no external `.exe`.
-- **Feels native to Witcher 3:** Keeps all original cards, rules, NPC decks, quests, and rewards untouched. Syncs with **Gameplay -> Gwent Difficulty** (**Easy / Normal / Hard**), includes a 1-click toggle back to vanilla anytime, and adds a **Practice** menu so you can play against 39+ Story, DLC, and Tournament NPC decks using your save's real collection.
-- **Safe with mod packs:** Self-contained in `Mods/modW3GwentAI` with no `bin/config` edits. If another overhaul mod adds custom cards outside the base+DLC catalog, that turn cleanly falls back to the vanilla opponent instead of crashing.
+- **Strictly fair:** Never peeks at your hand or deck order. Reads only what a human player in its seat can see (own hand, own remaining deck, public board, graveyards, and public play history).
+- **Calibrated Easy / Normal / Hard:** Uses Witcher 3's built-in **Gwent Difficulty** setting without changing any NPC decklists, spaced evenly by ~135 Elo per tier with zero self-Scorch or accidental Round 3 pass blunders on Easy and Normal.
+- **Modpack & balance-mod friendly (`10.8 MB`):** Self-contained in `Mods/modW3GwentAI` with **zero vanilla `.ws` edits** (no Script Merger conflicts) and **zero `bin/config` edits**. Reads live card power, row, and effects directly from the game so rebalanced cards and custom cards using standard Witcher 3 effects work natively.
+- **Safe mid-save:** Does not modify save files. Safe to add, remove, or toggle on/off anytime under **Settings -> Mods -> Gwent: Trained Opponents**.
 
 ---
 
 ## Install
 
-### Steam Workshop (Recommended)
-1. Subscribe to **Gwent: Trained Opponents** on Steam Workshop.
-2. Launch **The Witcher 3: Wild Hunt (Next-Gen / Remastered)** and make sure mods and Steam Workshop mods are enabled under **Settings -> Gameplay**.
-3. Load a save and play Gwent. The mod is enabled by default and follows your **Gwent Difficulty** setting.
+### Steam Workshop / Mod.io (1-Click)
+1. Subscribe to **Gwent: Trained Opponents** on [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3845885872).
+2. Launch **The Witcher 3: Wild Hunt (Next-Gen / Remastered)** and make sure mods are enabled under **Settings -> Gameplay**.
+3. Load any save and play Gwent (enabled by default).
 
-### Manual Install (GitHub Releases / Vortex)
-1. Download the latest `v1.0.0` `.zip` from GitHub Releases.
-2. Install it in Vortex (**Install From File**), or extract `Mods/modW3GwentAI` straight into your Witcher 3 folder.
+### Nexus Mods / Vortex / Manual (GitHub Releases)
+1. Download `GwentTrainedOpponents-v1.1.0.zip` from [GitHub Releases](https://github.com/brittain9/gwent-ai-witcher3-mod/releases/tag/v1.1.0).
+2. Install with Vortex / Witcher 3 Mod Manager, or extract `Mods/modW3GwentAI` directly into your Witcher 3 folder.
 
 See [Installation & Controls](docs/install.md) for the full mod menu reference, troubleshooting, and removal steps.
 
-> **Compatibility:** Safe to install or remove mid-playthrough (does not modify save files). Requires The Witcher 3 Next-Gen / Remastered (Classic 1.32 is unsupported). Works on Windows, Linux/Proton, and Steam Deck. Conflicts with other mods that replace `gwint_game.redswf`; compatible with script-only, visual, and general gameplay mods.
+> **Compatibility:** Requires **The Witcher 3: Wild Hunt (Next-Gen v4.04+)** (Classic 1.32 unsupported). Works on Windows, Linux/Proton, and Steam Deck. Only conflicts with UI mods that also replace `gwint_game.redswf`.
 
 ---
 
-## How Strong Is It?
+## Difficulty Settings & Measured Strength (`v1.1.0`)
 
-Tested in paired, seat-swapped full matches (canceling coin-flip and draw luck) using the exact model embedded in the mod:
+Measured in paired, seat-swapped full matches (500 games per matchup, canceling coin-flip and draw luck) using the exact `725k`-parameter (`2.90 MB`) model embedded in the mod:
 
-| Witcher 3 Difficulty | vs. Vanilla Opponent (balanced decks) | Unseen 20-Deck Suite vs. Vanilla | Feel In-Game |
-| :--- | :---: | :---: | :--- |
-| **Hard** | **`87.3%`** (+335 Elo) | **`77.0%`** | Tight card advantage, Spy/Decoy discipline, smart passes, ruthless Round 3 closing |
-| **Normal** | **`~81.0%`** (+255 Elo) | **`~75%`** | Noticeably smarter than vanilla without punishing every small slip |
-| **Easy** | **`~70%`** (+150 Elo) | **`~67%`** | Clean play without goofy vanilla blunders (or disable in 1 click anytime for vanilla) |
+| Witcher 3 Difficulty | vs. Built-In AI (Balanced Decks) | Unseen 20-Deck Suite | 50 Hard Campaign NPCs | Blunders / 100g (Self-Scorch / Opp-Clear / Suicidal R3 Pass) | Playthrough Feel |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Easy** | **`47.0%`** (-21 Elo) | **`39.2%`** | **`17.9%`** | `0.00 / 0.00 / 0.00` | Enjoy Gwent and finish quests without getting stuck |
+| **Normal** | **`72.7%`** (+170 Elo) | **`64.6%`** | **`27.3%`** | `0.00 / 0.00 / 0.00` | A real game during your playthrough, not a brick wall |
+| **Hard** | **`86.7%`** (+326 Elo) | **`78.2%`** | **`40.3%`** (+15.3 pp vs. stock) | `0.00 / 0.15 / 1.15` | Grandmaster-level play + exact 1-to-3-card Round 3 solver |
 
-**All 50 Hard Campaign NPC Decks** (exact vanilla NPC decks, no boosted cards, 196 matched deals):
-- **Vanilla opponent:** `25.0%`
-- **Gwent: Trained Opponents (Hard):** **`38.3%`** (**+13.3 percentage points** over vanilla)
+- **Even ~135 Elo steps:** `Normal vs. Easy = 68.3% (+133 Elo)` and `Hard vs. Normal = 69.1% (+140 Elo)`.
+- **Near-equilibrium proof:** Held a 41,237-game warm-started Best-Response RL Exploiter to **`46.0%` (-28 Elo)** and a 15x larger 10.7M-parameter 8-layer Grandmaster RL Exploiter (`20,637` games) to **`47.3%` (-19 Elo)**.
+- **Modded-card resilience:** With 25% of card IDs masked as unknown custom cards (live stats preserved), Hard still scores **`85.4%`** on balanced decks and **`78.1%`** (-0.10 pp) on unseen decks vs. the built-in AI.
 
-Full methodology, confidence intervals, and limits are in [Benchmarks & Evaluation](docs/evaluation.md).
-
----
-
-## Under the Hood
-
-Steam Workshop only allows cooked game assets (no `.exe` or `.dll` companions), and Witcher 3's Gwent screen runs in **Scaleform ActionScript 3**, a single-threaded Flash VM with no GPU and no math libraries. To get strong play inside that budget without freezing the game:
-
-1. **Train a large self-play teacher first:** We trained a large multi-model self-play and endgame-search teacher from scratch over **4.5+ million simulated games** across balanced decks, generated decks, and all 50 Hard campaign rosters, with strict seat-visibility boundaries so hidden opponent cards never enter the deployed player.
-2. **Distill it down ~50x for Scaleform (`318k` parameters, `1.27 MB`):** Using knowledge distillation from the teacher's move evaluations, we compressed that play into a compact neural network sized specifically for Witcher 3's Flash VM. It keeps **93-94% top-1 move agreement** and lands within **3.5 Elo** (`49.5%` over 400 games) of the much larger pure teacher while shrinking over 50x.
-3. **Run it frame-sliced inside ActionScript 3:** `GwaiTransformer.as` executes the network directly inside `gwint_game.redswf`, yielding back to Witcher 3's render loop every `<= 10 ms` so animations, weather effects, and cursor movement stay smooth (~1.5 to 3 seconds per move, zero UI freezes), paired with an exact solver for mathematically guaranteed winning passes. Every build verifies compiled SWF output directly against PyTorch (**60/60 exact argmax agreement**, `0.0` slice-vs-sync drift).
-
-Read more in [How it works](docs/how-it-works.md).
+Full 95% confidence intervals, Northern Realms playthrough win-rate tables, and methodology are in [Benchmarks & Evaluation](docs/evaluation.md) and [Difficulty Design](docs/difficulty-design.md).
 
 ---
 
-## Roadmap
+## How It Was Trained
 
-The built-in `318k` network already delivers the bulk of the strength jump (`+335 Elo` over vanilla) with 1-click Steam Workshop convenience. For a future optional add-on (via GitHub Releases / Nexus Mods), we plan to add a native companion bridge so players who want even faster turns (`<0.5s`) and live search on the full 16.2M model can opt in while keeping the built-in opponent as an automatic fallback.
+Witcher 3's Gwent rules were rebuilt in a fast Rust simulator to run over **5 million self-play games** on a single RTX 3080 GPU. Expert iteration with imperfect-information Linear CFR+ endgame search pushed the 26.9M-parameter multi-model teacher further across **319,838 searched positions**, and knowledge distillation compressed that play into a compact **724,872-parameter (`2.90 MB`) 3-layer Set-Transformer** running directly inside Witcher 3's ActionScript 3 Gwent UI (`gwint_game.redswf`).
+
+- Work is frame-sliced at `<= 10 ms` per frame so the UI stays smooth.
+- On Hard, `GwaiTerminalTactics.as` adds an exact 1-to-3-card deterministic post-pass lethal closure solver (`< 2 ms`).
+- Every build verifies compiled SWF output directly against PyTorch (**100/100 exact argmax agreement**, `0.0` slice-vs-sync drift, literal-only static initializers across all 9 `Gwai*` classes).
+
+If you enjoy the mod, consider leaving a star on the repo!
 
 ---
 
-[How it works](docs/how-it-works.md) · [Evaluation](docs/evaluation.md) · [Installation](docs/install.md) · [Build from source](docs/building.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
+[How it works](docs/how-it-works.md) · [Evaluation](docs/evaluation.md) · [Difficulty Design](docs/difficulty-design.md) · [Installation](docs/install.md) · [Build from source](docs/building.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)

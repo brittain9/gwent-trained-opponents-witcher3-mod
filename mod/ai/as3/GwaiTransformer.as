@@ -71,35 +71,57 @@ internal class GwaiTransformer
          return map;
       }
 
+      private static function isKnownEffectId(eff:int) : Boolean
+      {
+         return eff == 0 || (eff >= 7 && eff <= 44 && eff != 28);
+      }
+
+      private static function isCompatibleModCard(card:Object) : Boolean
+      {
+         if(card == null) return false;
+         if(typeof card.power != "number" || !isFinite(Number(card.power))) return false;
+         if(card.types == null) return false;
+         if(card.effects != null)
+         {
+            if(!(card.effects is Array)) return false;
+            var effs:Array = card.effects as Array;
+            for(var i:int = 0; i < effs.length; i++)
+            {
+               if(!isKnownEffectId(int(effs[i]))) return false;
+            }
+         }
+         return true;
+      }
+
       public static function unknownCards(observation:Object, cardIds:Array) : Array
       {
          var vocab:Object = buildVocab(cardIds);
          var seen:Object = {};
          var unknown:Array = [];
          if(observation == null) return unknown;
-         collectUnknown(observation.hand,vocab,seen,unknown);
-         collectUnknown(observation.weather,vocab,seen,unknown);
+         collectUnknown(observation.hand,vocab,seen,unknown,false);
+         collectUnknown(observation.weather,vocab,seen,unknown,false);
          if(observation.players is Array)
          {
             for(var i:int = 0; i < observation.players.length; i++)
             {
                var p:Object = observation.players[i];
                if(p == null) continue;
-               if(p.leader != null) checkCardUnknown(p.leader,vocab,seen,unknown);
-               collectUnknown(p.graveyard,vocab,seen,unknown);
+               if(p.leader != null) checkCardUnknown(p.leader,vocab,seen,unknown,false);
+               collectUnknown(p.graveyard,vocab,seen,unknown,false);
                if(p.rows != null)
                {
                   for(var r:int = 0; r < 3; r++)
                   {
                      var rowObj:Object = p.rows[ROWS[r]];
-                     if(rowObj != null) collectUnknown(rowObj.cards,vocab,seen,unknown);
+                     if(rowObj != null) collectUnknown(rowObj.cards,vocab,seen,unknown,false);
                   }
                }
                if(p.modifiers != null)
                {
                   for(r = 0; r < 3; r++)
                   {
-                     if(p.modifiers[ROWS[r]] != null) checkCardUnknown(p.modifiers[ROWS[r]],vocab,seen,unknown);
+                     if(p.modifiers[ROWS[r]] != null) checkCardUnknown(p.modifiers[ROWS[r]],vocab,seen,unknown,false);
                   }
                }
             }
@@ -107,17 +129,76 @@ internal class GwaiTransformer
          return unknown;
       }
 
-      private static function collectUnknown(list:Object, vocab:Object, seen:Object, out:Array) : void
+      // Mod-compatibility check: custom cards using standard Witcher 3 effects are
+      // supported natively via live features (vid=0); only alien custom effects fall back.
+      public static function unsupportedCards(observation:Object, cardIds:Array) : Array
       {
-         if(!(list is Array)) return;
-         for(var i:int = 0; i < list.length; i++) checkCardUnknown(list[i],vocab,seen,out);
+         var vocab:Object = buildVocab(cardIds);
+         var seen:Object = {};
+         var bad:Array = [];
+         if(observation == null) return bad;
+         collectUnknown(observation.hand,vocab,seen,bad,true);
+         collectUnknown(observation.weather,vocab,seen,bad,true);
+         if(observation.players is Array)
+         {
+            for(var i:int = 0; i < observation.players.length; i++)
+            {
+               var p:Object = observation.players[i];
+               if(p == null) continue;
+               if(p.leader != null) checkCardUnknown(p.leader,vocab,seen,bad,true);
+               collectUnknown(p.graveyard,vocab,seen,bad,true);
+               if(p.rows != null)
+               {
+                  for(var r:int = 0; r < 3; r++)
+                  {
+                     var rowObj:Object = p.rows[ROWS[r]];
+                     if(rowObj != null) collectUnknown(rowObj.cards,vocab,seen,bad,true);
+                  }
+               }
+               if(p.modifiers != null)
+               {
+                  for(r = 0; r < 3; r++)
+                  {
+                     if(p.modifiers[ROWS[r]] != null) checkCardUnknown(p.modifiers[ROWS[r]],vocab,seen,bad,true);
+                  }
+               }
+            }
+         }
+         return bad;
       }
 
-      private static function checkCardUnknown(card:Object, vocab:Object, seen:Object, out:Array) : void
+      private static function collectUnknown(list:Object, vocab:Object, seen:Object, out:Array, allowModCompat:Boolean) : void
+      {
+         if(!(list is Array)) return;
+         for(var i:int = 0; i < list.length; i++) checkCardUnknown(list[i],vocab,seen,out,allowModCompat);
+      }
+
+      private static function checkCardUnknown(card:Object, vocab:Object, seen:Object, out:Array, allowModCompat:Boolean) : void
       {
          if(card == null) return;
          var tid:String = String(card.template_id);
-         if(!vocab.hasOwnProperty(tid) && !seen.hasOwnProperty(tid))
+         if(vocab.hasOwnProperty(tid))
+         {
+            if(allowModCompat && card.effects is Array)
+            {
+               var ce:Array = card.effects as Array;
+               for(var j:int = 0; j < ce.length; j++)
+               {
+                  if(!isKnownEffectId(int(ce[j])))
+                  {
+                     if(!seen.hasOwnProperty(tid))
+                     {
+                        seen[tid] = true;
+                        out.push(int(card.template_id));
+                     }
+                     return;
+                  }
+               }
+            }
+            return;
+         }
+         if(allowModCompat && isCompatibleModCard(card)) return;
+         if(!seen.hasOwnProperty(tid))
          {
             seen[tid] = true;
             out.push(int(card.template_id));
@@ -145,12 +226,66 @@ internal class GwaiTransformer
             hasEffect(effects,29) || hasEffect(effects,7) || hasEffect(effects,39) || hasEffect(effects,21);
       }
 
-      private static function cardDefByVocab(vid:int, data:Object) : Object
+      private static function liveTypeMask(typesObj:Object, effects:Array, fallbackTypes:int) : int
       {
+         if(typesObj == null) return fallbackTypes;
+         if(typeof typesObj == "number") return int(typesObj);
+         var mask:int = 0;
+         if(Boolean(typesObj.melee)) mask |= 1;
+         if(Boolean(typesObj.ranged)) mask |= 2;
+         if(Boolean(typesObj.siege)) mask |= 4;
+         if(Boolean(typesObj.creature)) mask |= 8;
+         if(Boolean(typesObj.weather)) mask |= 16;
+         if(Boolean(typesObj.rowModifier)) mask |= 64;
+         if(Boolean(typesObj.hero)) mask |= 128;
+         if(Boolean(typesObj.spy)) mask |= 256;
+         // Preserve non-exposed special bits (Decoy 32|512, Global Scorch 2048)
+         if(mask == 0 && hasEffect(effects,26)) mask = 32 | 512;
+         else if(mask == 0 && hasEffect(effects,29)) mask = 2048;
+         else if(fallbackTypes != 0 && (fallbackTypes & 4095) != 0)
+         {
+            mask |= (fallbackTypes & (32 | 512 | 1024 | 2048));
+         }
+         return mask;
+      }
+
+      private static function registerLiveCard(card:Object, vocab:Object, data:Object, liveDefs:Object) : Object
+      {
+         if(card == null) return null;
+         var tid:int = int(card.template_id);
+         var key:String = String(tid);
+         var vid:int = vocab.hasOwnProperty(key) ? int(vocab[key]) : 0;
+         var catPow:int = vid > 0 ? int(data.CARD_POWER[vid - 1]) : 0;
+         var catTypes:int = vid > 0 ? int(data.CARD_TYPES[vid - 1]) : 0;
+         var catEffs:Array = vid > 0 ? (data.CARD_EFFECTS[vid - 1] as Array) : [];
+         var catSums:Array = vid > 0 ? (data.CARD_SUMMONS[vid - 1] as Array) : [];
+
+         var effs:Array = (card.effects is Array) ? (card.effects as Array) : catEffs;
+         var pow:int = (card.power != null && typeof card.power == "number") ? int(card.power) : catPow;
+         var types:int = (card.types != null) ? liveTypeMask(card.types,effs,catTypes) : catTypes;
+         var sums:Array = (card.summons is Array) ? (card.summons as Array) : catSums;
+         var def:Object = {
+            id:tid,
+            vid:vid,
+            power:pow,
+            types:types,
+            effects:effs,
+            summons:sums
+         };
+         liveDefs[key] = def;
+         return def;
+      }
+
+      private static function resolveCardDef(tid:int, vocab:Object, data:Object, liveDefs:Object) : Object
+      {
+         var key:String = String(tid);
+         if(liveDefs != null && liveDefs.hasOwnProperty(key)) return liveDefs[key];
+         var vid:int = vocab.hasOwnProperty(key) ? int(vocab[key]) : 0;
          if(vid <= 0) return null;
          var idx:int = vid - 1;
          return {
             id:int(data.CARD_IDS[idx]),
+            vid:vid,
             power:int(data.CARD_POWER[idx]),
             types:int(data.CARD_TYPES[idx]),
             effects:data.CARD_EFFECTS[idx] as Array,
@@ -249,29 +384,29 @@ internal class GwaiTransformer
          return 0;
       }
 
-      private static function leaderEffectOf(playerObj:Object, vocab:Object, data:Object) : int
+      private static function leaderEffectOf(playerObj:Object, vocab:Object, data:Object, liveDefs:Object) : int
       {
          if(playerObj == null || playerObj.leader == null) return -1;
-         var vid:int = int(vocab[String(playerObj.leader.template_id)]);
-         if(vid <= 0) return -1;
-         var effs:Array = data.CARD_EFFECTS[vid - 1] as Array;
+         var def:Object = resolveCardDef(int(playerObj.leader.template_id),vocab,data,liveDefs);
+         if(def == null) return -1;
+         var effs:Array = def.effects as Array;
          if(effs == null || effs.length == 0) return -1;
          return int(effs[0]);
       }
 
-      private static function leadersDisabled(ownP:Object, oppP:Object, vocab:Object, data:Object) : Boolean
+      private static function leadersDisabled(ownP:Object, oppP:Object, vocab:Object, data:Object, liveDefs:Object) : Boolean
       {
-         return leaderEffectOf(ownP,vocab,data) == 22 || leaderEffectOf(oppP,vocab,data) == 22;
+         return leaderEffectOf(ownP,vocab,data,liveDefs) == 22 || leaderEffectOf(oppP,vocab,data,liveDefs) == 22;
       }
 
-      private static function halfWeatherEnabled(pObj:Object, disabled:Boolean, vocab:Object, data:Object) : Boolean
+      private static function halfWeatherEnabled(pObj:Object, disabled:Boolean, vocab:Object, data:Object, liveDefs:Object) : Boolean
       {
-         return !disabled && leaderEffectOf(pObj,vocab,data) == 43;
+         return !disabled && leaderEffectOf(pObj,vocab,data,liveDefs) == 43;
       }
 
-      private static function doubleSpyEnabled(ownP:Object, oppP:Object, disabled:Boolean, vocab:Object, data:Object) : Boolean
+      private static function doubleSpyEnabled(ownP:Object, oppP:Object, disabled:Boolean, vocab:Object, data:Object, liveDefs:Object) : Boolean
       {
-         return !disabled && (leaderEffectOf(ownP,vocab,data) == 38 || leaderEffectOf(oppP,vocab,data) == 38);
+         return !disabled && (leaderEffectOf(ownP,vocab,data,liveDefs) == 38 || leaderEffectOf(oppP,vocab,data,liveDefs) == 38);
       }
 
       private static function simUnitPower(
@@ -282,15 +417,16 @@ internal class GwaiTransformer
          halfW:Boolean,
          dblSpy:Boolean,
          vocab:Object,
-         data:Object
+         data:Object,
+         liveDefs:Object
       ) : int
       {
          var tid:int = int(rowCards[idx]);
-         var vid:int = int(vocab[String(tid)]);
-         if(vid <= 0) return 0;
-         var types:int = int(data.CARD_TYPES[vid - 1]);
+         var def:Object = resolveCardDef(tid,vocab,data,liveDefs);
+         if(def == null) return 0;
+         var types:int = int(def.types);
          if((types & 8) == 0) return 0;
-         var base:int = int(data.CARD_POWER[vid - 1]);
+         var base:int = int(def.power);
          if((types & 128) != 0) return base;
 
          var wp:int = base;
@@ -303,17 +439,17 @@ internal class GwaiTransformer
          var morale:int = 0;
          var bonds:int = 0;
          var unitHorn:Boolean = false;
-         var selfEffs:Array = data.CARD_EFFECTS[vid - 1] as Array;
-         var selfSummons:Array = data.CARD_SUMMONS[vid - 1] as Array;
+         var selfEffs:Array = def.effects as Array;
+         var selfSummons:Array = def.summons as Array;
          var selfHasBond:Boolean = hasEffect(selfEffs,35);
 
          for(var j:int = 0; j < rowCards.length; j++)
          {
             if(j == idx) continue;
             var otid:int = int(rowCards[j]);
-            var ovid:int = int(vocab[String(otid)]);
-            if(ovid <= 0) continue;
-            var oeffs:Array = data.CARD_EFFECTS[ovid - 1] as Array;
+            var odef:Object = resolveCardDef(otid,vocab,data,liveDefs);
+            if(odef == null) continue;
+            var oeffs:Array = odef.effects as Array;
             if(hasEffect(oeffs,32)) morale++;
             if(hasHornDef(oeffs)) unitHorn = true;
             if(j < idx)
@@ -322,7 +458,7 @@ internal class GwaiTransformer
             }
             else
             {
-               var osum:Array = data.CARD_SUMMONS[ovid - 1] as Array;
+               var osum:Array = odef.summons as Array;
                if(hasEffect(oeffs,35) && osum != null && osum.indexOf(tid) >= 0) bonds++;
             }
          }
@@ -337,13 +473,14 @@ internal class GwaiTransformer
          halfW:Boolean,
          dblSpy:Boolean,
          vocab:Object,
-         data:Object
+         data:Object,
+         liveDefs:Object
       ) : int
       {
          var total:int = 0;
          for(var i:int = 0; i < rowCards.length; i++)
          {
-            total += simUnitPower(rowCards,i,weathered,modHorn,halfW,dblSpy,vocab,data);
+            total += simUnitPower(rowCards,i,weathered,modHorn,halfW,dblSpy,vocab,data,liveDefs);
          }
          return total;
       }
@@ -355,19 +492,20 @@ internal class GwaiTransformer
          halfW:Boolean,
          dblSpy:Boolean,
          vocab:Object,
-         data:Object
+         data:Object,
+         liveDefs:Object
       ) : void
       {
-         if(simRowScore(rowCards,weathered,modHorn,halfW,dblSpy,vocab,data) < 10) return;
+         if(simRowScore(rowCards,weathered,modHorn,halfW,dblSpy,vocab,data,liveDefs) < 10) return;
          var powers:Array = [];
          var maxP:int = 0;
          for(var i:int = 0; i < rowCards.length; i++)
          {
-            var vid:int = int(vocab[String(rowCards[i])]);
-            var types:int = vid > 0 ? int(data.CARD_TYPES[vid - 1]) : 0;
+            var def:Object = resolveCardDef(int(rowCards[i]),vocab,data,liveDefs);
+            var types:int = def != null ? int(def.types) : 0;
             if((types & 8) != 0 && (types & 128) == 0)
             {
-               var p:int = simUnitPower(rowCards,i,weathered,modHorn,halfW,dblSpy,vocab,data);
+               var p:int = simUnitPower(rowCards,i,weathered,modHorn,halfW,dblSpy,vocab,data,liveDefs);
                powers.push(p);
                if(p > maxP) maxP = p;
             }
@@ -393,7 +531,8 @@ internal class GwaiTransformer
          oppHalfW:Boolean,
          dblSpy:Boolean,
          vocab:Object,
-         data:Object
+         data:Object,
+         liveDefs:Object
       ) : void
       {
          var maxP:int = 0;
@@ -404,11 +543,11 @@ internal class GwaiTransformer
             var rc:Array = ownRows[r] as Array;
             for(var i:int = 0; i < rc.length; i++)
             {
-               var vid:int = int(vocab[String(rc[i])]);
-               var types:int = vid > 0 ? int(data.CARD_TYPES[vid - 1]) : 0;
+               var def:Object = resolveCardDef(int(rc[i]),vocab,data,liveDefs);
+               var types:int = def != null ? int(def.types) : 0;
                if((types & 8) != 0 && (types & 128) == 0)
                {
-                  var p:int = simUnitPower(rc,i,Boolean(wFlags[r]),Boolean(ownModH[r]),ownHalfW,dblSpy,vocab,data);
+                  var p:int = simUnitPower(rc,i,Boolean(wFlags[r]),Boolean(ownModH[r]),ownHalfW,dblSpy,vocab,data,liveDefs);
                   (ownPow[r] as Array).push(p);
                   if(p > maxP) maxP = p;
                }
@@ -417,11 +556,11 @@ internal class GwaiTransformer
             rc = oppRows[r] as Array;
             for(i = 0; i < rc.length; i++)
             {
-               vid = int(vocab[String(rc[i])]);
-               types = vid > 0 ? int(data.CARD_TYPES[vid - 1]) : 0;
+               def = resolveCardDef(int(rc[i]),vocab,data,liveDefs);
+               types = def != null ? int(def.types) : 0;
                if((types & 8) != 0 && (types & 128) == 0)
                {
-                  p = simUnitPower(rc,i,Boolean(wFlags[r]),Boolean(oppModH[r]),oppHalfW,dblSpy,vocab,data);
+                  p = simUnitPower(rc,i,Boolean(wFlags[r]),Boolean(oppModH[r]),oppHalfW,dblSpy,vocab,data,liveDefs);
                   (oppPow[r] as Array).push(p);
                   if(p > maxP) maxP = p;
                }
@@ -447,11 +586,14 @@ internal class GwaiTransformer
          if((types & 64) != 0) return hasHornDef(effects) && !hasEffect(effects,41);
          if((types & 8) != 0 && (types & 256) == 0)
          {
-            for(var i:int = 0; i < effects.length; i++)
+            if(effects != null)
             {
-               var e:int = int(effects[i]);
-               if(e != 0 && e != 27 && e != 32 && e != 35 && e != 29 && e != 7 && e != 39 && e != 21 && e != 40)
-                  return false;
+               for(var i:int = 0; i < effects.length; i++)
+               {
+                  var e:int = int(effects[i]);
+                  if(e != 0 && e != 27 && e != 32 && e != 35 && e != 29 && e != 7 && e != 39 && e != 21 && e != 40)
+                     return false;
+               }
             }
             return true;
          }
@@ -473,7 +615,8 @@ internal class GwaiTransformer
          beforeOpp:int,
          pendingNull:Boolean,
          vocab:Object,
-         data:Object
+         data:Object,
+         liveDefs:Object
       ) : Array
       {
          if(!pendingNull) return null;
@@ -505,7 +648,7 @@ internal class GwaiTransformer
          }
          else if(types == 2048 && hasEffect(effs,29))
          {
-            simGlobalScorch(ownRows,oppRows,wFlags,ownModH,oppModH,ownHalfW,oppHalfW,dblSpy,vocab,data);
+            simGlobalScorch(ownRows,oppRows,wFlags,ownModH,oppModH,ownHalfW,oppHalfW,dblSpy,vocab,data,liveDefs);
          }
          else if((types & 64) != 0)
          {
@@ -518,11 +661,11 @@ internal class GwaiTransformer
             (ownRows[rid - 1] as Array).push(int(cardDef.id));
             if(hasEffect(effs,29))
             {
-               simGlobalScorch(ownRows,oppRows,wFlags,ownModH,oppModH,ownHalfW,oppHalfW,dblSpy,vocab,data);
+               simGlobalScorch(ownRows,oppRows,wFlags,ownModH,oppModH,ownHalfW,oppHalfW,dblSpy,vocab,data,liveDefs);
             }
-            if(hasEffect(effs,7)) simRowScorch(oppRows[0] as Array,Boolean(wFlags[0]),Boolean(oppModH[0]),oppHalfW,dblSpy,vocab,data);
-            if(hasEffect(effs,39)) simRowScorch(oppRows[1] as Array,Boolean(wFlags[1]),Boolean(oppModH[1]),oppHalfW,dblSpy,vocab,data);
-            if(hasEffect(effs,21)) simRowScorch(oppRows[2] as Array,Boolean(wFlags[2]),Boolean(oppModH[2]),oppHalfW,dblSpy,vocab,data);
+            if(hasEffect(effs,7)) simRowScorch(oppRows[0] as Array,Boolean(wFlags[0]),Boolean(oppModH[0]),oppHalfW,dblSpy,vocab,data,liveDefs);
+            if(hasEffect(effs,39)) simRowScorch(oppRows[1] as Array,Boolean(wFlags[1]),Boolean(oppModH[1]),oppHalfW,dblSpy,vocab,data,liveDefs);
+            if(hasEffect(effs,21)) simRowScorch(oppRows[2] as Array,Boolean(wFlags[2]),Boolean(oppModH[2]),oppHalfW,dblSpy,vocab,data,liveDefs);
          }
          else return null;
 
@@ -530,8 +673,8 @@ internal class GwaiTransformer
          var afterOpp:int = 0;
          for(var r:int = 0; r < 3; r++)
          {
-            afterOwn += simRowScore(ownRows[r] as Array,Boolean(wFlags[r]),Boolean(ownModH[r]),ownHalfW,dblSpy,vocab,data);
-            afterOpp += simRowScore(oppRows[r] as Array,Boolean(wFlags[r]),Boolean(oppModH[r]),oppHalfW,dblSpy,vocab,data);
+            afterOwn += simRowScore(ownRows[r] as Array,Boolean(wFlags[r]),Boolean(ownModH[r]),ownHalfW,dblSpy,vocab,data,liveDefs);
+            afterOpp += simRowScore(oppRows[r] as Array,Boolean(wFlags[r]),Boolean(oppModH[r]),oppHalfW,dblSpy,vocab,data,liveDefs);
          }
          return [afterOwn - beforeOwn, afterOpp - beforeOpp];
       }
@@ -618,10 +761,11 @@ internal class GwaiTransformer
          data:Object,
          weights:Vector.<Number>,
          temperature:Number = 0.0,
-         actionUniforms:Array = null
+         actionUniforms:Array = null,
+         diffConfig:Object = null
       ) : Object
       {
-         var job:Object = beginEval(observation,legalActions,data,weights,temperature,actionUniforms);
+         var job:Object = beginEval(observation,legalActions,data,weights,temperature,actionUniforms,diffConfig);
          while(!stepEval(job,1000000)) {}
          return job.result;
       }
@@ -632,7 +776,8 @@ internal class GwaiTransformer
          data:Object,
          weights:Vector.<Number>,
          temperature:Number = 0.0,
-         actionUniforms:Array = null
+         actionUniforms:Array = null,
+         diffConfig:Object = null
       ) : Object
       {
          var vocab:Object = buildVocab(data.CARD_IDS as Array);
@@ -655,20 +800,48 @@ internal class GwaiTransformer
             oppP = observation.players[0].seat == oppSeat ? observation.players[0] : observation.players[1];
          }
 
-         // Weather & horn flags
-         var wFlags:Array = [false,false,false];
-         var weatherList:Array = observation.weather as Array;
+         // Build live card metadata table so rebalanced & custom modded cards use live stats!
+         var liveDefs:Object = {};
          var i:int;
          var j:int;
          var r:int;
+         var handList:Array = observation.hand as Array;
+         if(handList != null)
+         {
+            for(i = 0; i < handList.length; i++) registerLiveCard(handList[i],vocab,data,liveDefs);
+         }
+         var weatherList:Array = observation.weather as Array;
+         if(weatherList != null)
+         {
+            for(i = 0; i < weatherList.length; i++) registerLiveCard(weatherList[i],vocab,data,liveDefs);
+         }
+         if(ownP.leader != null) registerLiveCard(ownP.leader,vocab,data,liveDefs);
+         if(oppP.leader != null) registerLiveCard(oppP.leader,vocab,data,liveDefs);
+         var gList:Array = ownP.graveyard as Array;
+         if(gList != null) for(i = 0; i < gList.length; i++) registerLiveCard(gList[i],vocab,data,liveDefs);
+         gList = oppP.graveyard as Array;
+         if(gList != null) for(i = 0; i < gList.length; i++) registerLiveCard(gList[i],vocab,data,liveDefs);
+         for(r = 0; r < 3; r++)
+         {
+            var rnPre:String = String(ROWS[r]);
+            if(ownP.modifiers != null && ownP.modifiers[rnPre] != null) registerLiveCard(ownP.modifiers[rnPre],vocab,data,liveDefs);
+            if(oppP.modifiers != null && oppP.modifiers[rnPre] != null) registerLiveCard(oppP.modifiers[rnPre],vocab,data,liveDefs);
+            var rcPre:Array = ownP.rows[rnPre].cards as Array;
+            if(rcPre != null) for(i = 0; i < rcPre.length; i++) registerLiveCard(rcPre[i],vocab,data,liveDefs);
+            rcPre = oppP.rows[rnPre].cards as Array;
+            if(rcPre != null) for(i = 0; i < rcPre.length; i++) registerLiveCard(rcPre[i],vocab,data,liveDefs);
+         }
+
+         // Weather & horn flags
+         var wFlags:Array = [false,false,false];
          if(weatherList != null)
          {
             for(i = 0; i < weatherList.length; i++)
             {
-               var wvid:int = int(vocab[String(weatherList[i].template_id)]);
-               if(wvid > 0)
+               var wDef:Object = resolveCardDef(int(weatherList[i].template_id),vocab,data,liveDefs);
+               if(wDef != null)
                {
-                  var weffs:Array = data.CARD_EFFECTS[wvid - 1] as Array;
+                  var weffs:Array = wDef.effects as Array;
                   if(hasEffect(weffs,23)) wFlags[0] = true;
                   if(hasEffect(weffs,24)) wFlags[1] = true;
                   if(hasEffect(weffs,25)) wFlags[2] = true;
@@ -687,8 +860,7 @@ internal class GwaiTransformer
          var instMap:Object = {};
          var ownBoardLiveScore:Object = {};
 
-         // Index hand instances
-         var handList:Array = observation.hand as Array;
+         // Index hand & leader instances
          if(handList != null)
          {
             for(i = 0; i < handList.length; i++)
@@ -707,8 +879,8 @@ internal class GwaiTransformer
             var modC:Object = ownP.modifiers != null ? ownP.modifiers[rName] : null;
             if(modC != null)
             {
-               var mvid:int = int(vocab[String(modC.template_id)]);
-               if(mvid > 0 && hasHornDef(data.CARD_EFFECTS[mvid - 1] as Array))
+               var mDef:Object = resolveCardDef(int(modC.template_id),vocab,data,liveDefs);
+               if(mDef != null && hasHornDef(mDef.effects as Array))
                {
                   ownModH[r] = true;
                   ownHorns[r] = true;
@@ -717,8 +889,8 @@ internal class GwaiTransformer
             modC = oppP.modifiers != null ? oppP.modifiers[rName] : null;
             if(modC != null)
             {
-               mvid = int(vocab[String(modC.template_id)]);
-               if(mvid > 0 && hasHornDef(data.CARD_EFFECTS[mvid - 1] as Array))
+               mDef = resolveCardDef(int(modC.template_id),vocab,data,liveDefs);
+               if(mDef != null && hasHornDef(mDef.effects as Array))
                {
                   oppModH[r] = true;
                   oppHorns[r] = true;
@@ -730,7 +902,7 @@ internal class GwaiTransformer
             {
                var cObj:Object = rCards[i];
                var ctid:int = int(cObj.template_id);
-               var cvid:int = int(vocab[String(ctid)]);
+               var cDefR:Object = resolveCardDef(ctid,vocab,data,liveDefs);
                var csc:int = cObj.score != null ? int(cObj.score) : int(cObj.power);
                (ownRowsTids[r] as Array).push(ctid);
                ownRowScores[r] = int(ownRowScores[r]) + csc;
@@ -739,10 +911,10 @@ internal class GwaiTransformer
                   instMap[String(cObj.instance_id)] = ctid;
                   ownBoardLiveScore[String(cObj.instance_id)] = csc;
                }
-               if(cvid > 0)
+               if(cDefR != null)
                {
-                  var ceffs:Array = data.CARD_EFFECTS[cvid - 1] as Array;
-                  var ctypes:int = int(data.CARD_TYPES[cvid - 1]);
+                  var ceffs:Array = cDefR.effects as Array;
+                  var ctypes:int = int(cDefR.types);
                   if(hasEffect(ceffs,27) || (r == 0 && hasEffect(ceffs,18)) || (r == 1 && hasEffect(ceffs,19)) || (r == 2 && hasEffect(ceffs,20)))
                      ownHorns[r] = true;
                   if((ctypes & 8) != 0 && (ctypes & 128) == 0 && csc > ownMaxNH) ownMaxNH = csc;
@@ -754,15 +926,15 @@ internal class GwaiTransformer
             {
                cObj = rCards[i];
                ctid = int(cObj.template_id);
-               cvid = int(vocab[String(ctid)]);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
                csc = cObj.score != null ? int(cObj.score) : int(cObj.power);
                (oppRowsTids[r] as Array).push(ctid);
                oppRowScores[r] = int(oppRowScores[r]) + csc;
                if(cObj.instance_id != null) instMap[String(cObj.instance_id)] = ctid;
-               if(cvid > 0)
+               if(cDefR != null)
                {
-                  ceffs = data.CARD_EFFECTS[cvid - 1] as Array;
-                  ctypes = int(data.CARD_TYPES[cvid - 1]);
+                  ceffs = cDefR.effects as Array;
+                  ctypes = int(cDefR.types);
                   if(hasEffect(ceffs,27) || (r == 0 && hasEffect(ceffs,18)) || (r == 1 && hasEffect(ceffs,19)) || (r == 2 && hasEffect(ceffs,20)))
                      oppHorns[r] = true;
                   if((ctypes & 8) != 0 && (ctypes & 128) == 0 && csc > oppMaxNH) oppMaxNH = csc;
@@ -770,7 +942,7 @@ internal class GwaiTransformer
             }
          }
          // Also index graveyards for medic/choice targets
-         var gList:Array = ownP.graveyard as Array;
+         gList = ownP.graveyard as Array;
          if(gList != null) for(i = 0; i < gList.length; i++) if(gList[i].instance_id != null) instMap[String(gList[i].instance_id)] = int(gList[i].template_id);
          gList = oppP.graveyard as Array;
          if(gList != null) for(i = 0; i < gList.length; i++) if(gList[i].instance_id != null) instMap[String(gList[i].instance_id)] = int(gList[i].template_id);
@@ -786,16 +958,16 @@ internal class GwaiTransformer
                rCards = ownP.rows[rName].cards as Array;
                for(i = 0; i < rCards.length; i++)
                {
-                  cvid = int(vocab[String(rCards[i].template_id)]);
+                  cDefR = resolveCardDef(int(rCards[i].template_id),vocab,data,liveDefs);
                   csc = rCards[i].score != null ? int(rCards[i].score) : int(rCards[i].power);
-                  if(cvid > 0 && (int(data.CARD_TYPES[cvid - 1]) & 8) != 0 && (int(data.CARD_TYPES[cvid - 1]) & 128) == 0 && csc == globalMaxNH) ownAtMax++;
+                  if(cDefR != null && (int(cDefR.types) & 8) != 0 && (int(cDefR.types) & 128) == 0 && csc == globalMaxNH) ownAtMax++;
                }
                rCards = oppP.rows[rName].cards as Array;
                for(i = 0; i < rCards.length; i++)
                {
-                  cvid = int(vocab[String(rCards[i].template_id)]);
+                  cDefR = resolveCardDef(int(rCards[i].template_id),vocab,data,liveDefs);
                   csc = rCards[i].score != null ? int(rCards[i].score) : int(rCards[i].power);
-                  if(cvid > 0 && (int(data.CARD_TYPES[cvid - 1]) & 8) != 0 && (int(data.CARD_TYPES[cvid - 1]) & 128) == 0 && csc == globalMaxNH) oppAtMax++;
+                  if(cDefR != null && (int(cDefR.types) & 8) != 0 && (int(cDefR.types) & 128) == 0 && csc == globalMaxNH) oppAtMax++;
                }
             }
          }
@@ -809,11 +981,11 @@ internal class GwaiTransformer
          var pushEnt:Function = function(tid:int, zone:int, liveSc:Number, copyCnt:Number, scT:Boolean, wth:Boolean, hrn:Boolean) : void
          {
             if(entCount >= MAX_BOARD_ENTITIES) return;
-            var vid:int = int(vocab[String(tid)]);
-            if(vid <= 0) return;
-            entIds[entCount] = vid;
+            var dObj:Object = resolveCardDef(tid,vocab,data,liveDefs);
+            if(dObj == null) return;
+            entIds[entCount] = int(dObj.vid);
             entZones[entCount] = zone;
-            fillCardFeats(entFeats,entCount * ENTITY_FEAT_DIM,int(data.CARD_POWER[vid - 1]),int(data.CARD_TYPES[vid - 1]),data.CARD_EFFECTS[vid - 1] as Array,liveSc,copyCnt,scT,wth,hrn);
+            fillCardFeats(entFeats,entCount * ENTITY_FEAT_DIM,int(dObj.power),int(dObj.types),dObj.effects as Array,liveSc,copyCnt,scT,wth,hrn);
             entCount++;
          };
 
@@ -823,8 +995,8 @@ internal class GwaiTransformer
             for(i = 0; i < handList.length; i++)
             {
                ctid = int(handList[i].template_id);
-               cvid = int(vocab[String(ctid)]);
-               if(cvid > 0) pushEnt(ctid,ZONE_OWN_HAND,Number(data.CARD_POWER[cvid - 1]),1.0,false,false,false);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
+               if(cDefR != null) pushEnt(ctid,ZONE_OWN_HAND,Number(cDefR.power),1.0,false,false,false);
             }
          }
          // 2. Own board rows
@@ -835,11 +1007,11 @@ internal class GwaiTransformer
             for(i = 0; i < rCards.length; i++)
             {
                ctid = int(rCards[i].template_id);
-               cvid = int(vocab[String(ctid)]);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
                csc = rCards[i].score != null ? int(rCards[i].score) : int(rCards[i].power);
-               if(cvid > 0)
+               if(cDefR != null)
                {
-                  var isH:Boolean = (int(data.CARD_TYPES[cvid - 1]) & 128) != 0;
+                  var isH:Boolean = (int(cDefR.types) & 128) != 0;
                   pushEnt(ctid,int(ownRowZones[r]),Number(csc),1.0,globalMaxNH > 0 && !isH && csc == globalMaxNH,Boolean(wFlags[r]),Boolean(ownHorns[r]));
                }
             }
@@ -852,11 +1024,11 @@ internal class GwaiTransformer
             for(i = 0; i < rCards.length; i++)
             {
                ctid = int(rCards[i].template_id);
-               cvid = int(vocab[String(ctid)]);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
                csc = rCards[i].score != null ? int(rCards[i].score) : int(rCards[i].power);
-               if(cvid > 0)
+               if(cDefR != null)
                {
-                  isH = (int(data.CARD_TYPES[cvid - 1]) & 128) != 0;
+                  isH = (int(cDefR.types) & 128) != 0;
                   pushEnt(ctid,int(oppRowZones[r]),Number(csc),1.0,globalMaxNH > 0 && !isH && csc == globalMaxNH,Boolean(wFlags[r]),Boolean(oppHorns[r]));
                }
             }
@@ -891,8 +1063,8 @@ internal class GwaiTransformer
             for(i = 0; i < sortedK.length; i++)
             {
                ctid = int(sortedK[i]);
-               cvid = int(vocab[String(ctid)]);
-               if(cvid > 0) pushEnt(ctid,ZONE_OPP_KNOWN_HAND,Number(data.CARD_POWER[cvid - 1]),Number(oppKnownMap[String(ctid)]),false,false,false);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
+               if(cDefR != null) pushEnt(ctid,ZONE_OPP_KNOWN_HAND,Number(cDefR.power),Number(oppKnownMap[String(ctid)]),false,false,false);
             }
          }
          // 6. Own & opp graveyards (sorted by template_id)
@@ -909,8 +1081,8 @@ internal class GwaiTransformer
             for(i = 0; i < sortedK.length; i++)
             {
                ctid = int(sortedK[i]);
-               cvid = int(vocab[String(ctid)]);
-               if(cvid > 0) pushEnt(ctid,ZONE_OWN_GRAVE,Number(data.CARD_POWER[cvid - 1]),Number(ownGMap[String(ctid)]),false,false,false);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
+               if(cDefR != null) pushEnt(ctid,ZONE_OWN_GRAVE,Number(cDefR.power),Number(ownGMap[String(ctid)]),false,false,false);
             }
          }
          var oppGMap:Object = {};
@@ -926,8 +1098,8 @@ internal class GwaiTransformer
             for(i = 0; i < sortedK.length; i++)
             {
                ctid = int(sortedK[i]);
-               cvid = int(vocab[String(ctid)]);
-               if(cvid > 0) pushEnt(ctid,ZONE_OPP_GRAVE,Number(data.CARD_POWER[cvid - 1]),Number(oppGMap[String(ctid)]),false,false,false);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
+               if(cDefR != null) pushEnt(ctid,ZONE_OPP_GRAVE,Number(cDefR.power),Number(oppGMap[String(ctid)]),false,false,false);
             }
          }
          // 7. Own remaining deck multiset (order erased!)
@@ -944,8 +1116,8 @@ internal class GwaiTransformer
             for(i = 0; i < sortedK.length; i++)
             {
                ctid = int(sortedK[i]);
-               cvid = int(vocab[String(ctid)]);
-               if(cvid > 0) pushEnt(ctid,ZONE_OWN_REM_DECK,Number(data.CARD_POWER[cvid - 1]),Number(ownDeckMap[String(ctid)]),false,false,false);
+               cDefR = resolveCardDef(ctid,vocab,data,liveDefs);
+               if(cDefR != null) pushEnt(ctid,ZONE_OWN_REM_DECK,Number(cDefR.power),Number(ownDeckMap[String(ctid)]),false,false,false);
             }
          }
          // 8. Public Turn History (last 28 events)
@@ -963,7 +1135,8 @@ internal class GwaiTransformer
                var evSeat:int = int(ev.seat);
                var hZone:int = (evKind == 1 || evKind == 3) ? (evSeat == seat ? ZONE_HIST_OWN_PLAY : ZONE_HIST_OPP_PLAY) : ZONE_HIST_EVENT;
                var evTid:int = int(ev.template_id);
-               var evVid:int = evTid != 0 ? int(vocab[String(evTid)]) : 0;
+               var evDef:Object = evTid != 0 ? resolveCardDef(evTid,vocab,data,liveDefs) : null;
+               var evVid:int = evDef != null ? int(evDef.vid) : 0;
                entIds[entCount] = evVid;
                entZones[entCount] = hZone;
                var hb:int = entCount * ENTITY_FEAT_DIM;
@@ -998,7 +1171,7 @@ internal class GwaiTransformer
                      aSign = -1.0;
                   }
                }
-               entFeats[hb + 0] = evVid > 0 ? Number(data.CARD_POWER[evVid - 1]) / 15.0 : 0.0;
+               entFeats[hb + 0] = evDef != null ? Number(evDef.power) / 15.0 : 0.0;
                entFeats[hb + 1] = recency;
                entFeats[hb + 2] = Number(ev.round_index) / 2.0;
                entFeats[hb + 3] = aSign;
@@ -1008,12 +1181,13 @@ internal class GwaiTransformer
                entFeats[hb + 11] = clamp((sOwnH - sOppH) / 100.0,-2.0,2.0);
                entFeats[hb + 12] = hOwnH / 12.0;
                entFeats[hb + 13] = hOppH / 12.0;
-               entFeats[hb + 14] = ev.opp_passed ? 1.0 : 0.0;
+               // RoundEnd always occurs after both players have passed (matches Rust engine.rs:2159)
+               entFeats[hb + 14] = (isRE || Boolean(ev.opp_passed)) ? 1.0 : 0.0;
                entFeats[hb + 15] = Number(ev.row) / 3.0;
-               if(evVid > 0)
+               if(evDef != null)
                {
-                  var heffs:Array = data.CARD_EFFECTS[evVid - 1] as Array;
-                  var htypes:int = int(data.CARD_TYPES[evVid - 1]);
+                  var heffs:Array = evDef.effects as Array;
+                  var htypes:int = int(evDef.types);
                   var hClear:Boolean = hasEffect(heffs,30);
                   entFeats[hb + 16] = (htypes & 128) != 0 ? 1.0 : 0.0;
                   entFeats[hb + 17] = (htypes & 256) != 0 ? 1.0 : 0.0;
@@ -1117,8 +1291,13 @@ internal class GwaiTransformer
             }
          }
 
-         // Prepare frame-sliced execution job (returns immediately after <2ms encoding!)
-         var lDis:Boolean = leadersDisabled(ownP,oppP,vocab,data);
+         // Calibrated difficulty options (100% backward compatible with plain temperature)
+         var maxLogitDrop:Number = (diffConfig != null && diffConfig.max_logit_drop != null) ? Number(diffConfig.max_logit_drop) : 0.0;
+         var blunderGuard:Boolean = (diffConfig != null && diffConfig.blunder_guard === true);
+         var passBias:Number = (diffConfig != null && diffConfig.pass_bias != null) ? Number(diffConfig.pass_bias) : 0.0;
+
+         var lDis:Boolean = leadersDisabled(ownP,oppP,vocab,data,liveDefs);
+         var actN:int = legalActions.length < MAX_ACTIONS ? legalActions.length : MAX_ACTIONS;
          return {
             done:false,
             result:null,
@@ -1133,7 +1312,11 @@ internal class GwaiTransformer
             weights:weights,
             temperature:temperature,
             actionUniforms:actionUniforms,
+            maxLogitDrop:maxLogitDrop,
+            blunderGuard:blunderGuard,
+            passBias:passBias,
             vocab:vocab,
+            liveDefs:liveDefs,
             off:off,
             D:D,
             H:H,
@@ -1142,7 +1325,7 @@ internal class GwaiTransformer
             ffnDim:ffnDim,
             scale:scale,
             S:S,
-            A:legalActions.length < MAX_ACTIONS ? legalActions.length : MAX_ACTIONS,
+            A:actN,
             hbOff:useHistory && off.hasOwnProperty("history_attn_bias") ? int(off.history_attn_bias) : -1,
             tokens:tokens,
             isHistTok:isHistTok,
@@ -1156,8 +1339,7 @@ internal class GwaiTransformer
             kvNorm:new Vector.<Number>(D,true),
             kvBuf:new Vector.<Number>(S * 2 * D,true),
             actInVec:new Vector.<Number>(200,true),
-            cardProjVec:new Vector.<Number>(64,true),
-            targProjVec:new Vector.<Number>(64,true),
+            cardProjCache:{},
             actTok:new Vector.<Number>(D,true),
             qVec:new Vector.<Number>(D,true),
             xOut:new Vector.<Number>(D,true),
@@ -1165,6 +1347,8 @@ internal class GwaiTransformer
             polNorm:new Vector.<Number>(2 * D,true),
             polOut1:new Vector.<Number>(1,true),
             logits:[],
+            blunderFlags:new Vector.<Boolean>(actN,true),
+            hasPositivePlay:false,
             winProb:0.5,
             pL:0.0,
             pD:0.0,
@@ -1176,9 +1360,9 @@ internal class GwaiTransformer
             wFlags:wFlags,
             ownModH:ownModH,
             oppModH:oppModH,
-            ownHalfW:halfWeatherEnabled(ownP,lDis,vocab,data),
-            oppHalfW:halfWeatherEnabled(oppP,lDis,vocab,data),
-            dblSpy:doubleSpyEnabled(ownP,oppP,lDis,vocab,data),
+            ownHalfW:halfWeatherEnabled(ownP,lDis,vocab,data,liveDefs),
+            oppHalfW:halfWeatherEnabled(oppP,lDis,vocab,data,liveDefs),
+            dblSpy:doubleSpyEnabled(ownP,oppP,lDis,vocab,data,liveDefs),
             beforeOwn:int(ownRowScores[0]) + int(ownRowScores[1]) + int(ownRowScores[2]),
             beforeOpp:int(oppRowScores[0]) + int(oppRowScores[1]) + int(oppRowScores[2]),
             ownScore:ownScore,
@@ -1194,7 +1378,7 @@ internal class GwaiTransformer
          };
       }
 
-      public static function stepEval(job:Object, budgetMs:int = 8) : Boolean
+      public static function stepEval(job:Object, budgetMs:int = 10) : Boolean
       {
          if(job == null || job.done) return true;
          var timed:Boolean = budgetMs > 0 && budgetMs < 100000;
@@ -1203,9 +1387,11 @@ internal class GwaiTransformer
          var weights:Vector.<Number> = job.weights as Vector.<Number>;
          var off:Object = job.off;
          var vocab:Object = job.vocab;
+         var liveDefs:Object = job.liveDefs;
          var D:int = int(job.D);
          var H:int = int(job.H);
          var Dh:int = int(job.Dh);
+         var dhEnd4:int = Dh & ~3;
          var nLayers:int = int(job.nLayers);
          var ffnDim:int = int(job.ffnDim);
          var scale:Number = Number(job.scale);
@@ -1223,6 +1409,8 @@ internal class GwaiTransformer
          var ffnBuf:Vector.<Number> = job.ffnBuf as Vector.<Number>;
          var kvNorm:Vector.<Number> = job.kvNorm as Vector.<Number>;
          var kvBuf:Vector.<Number> = job.kvBuf as Vector.<Number>;
+         var stride3D:int = 3 * D;
+         var stride2D:int = 2 * D;
          var j:int;
          var d:int;
          var sj:int;
@@ -1242,7 +1430,7 @@ internal class GwaiTransformer
                {
                   var si:int = int(job.si);
                   layerNormVec(tokens,si * D,normBuf,si * D,weights,n1W,n1B,D);
-                  linearVec(normBuf,si * D,qkvBuf,si * 3 * D,weights,qkvW,qkvB,D,3 * D,false);
+                  linearVec(normBuf,si * D,qkvBuf,si * stride3D,weights,qkvW,qkvB,D,stride3D,false);
                   job.si = si + 1;
                   if(timed && (getTimer() - startMs) >= budgetMs) return false;
                }
@@ -1252,25 +1440,41 @@ internal class GwaiTransformer
             }
             else if(stage == 1)
             {
-               // Multi-head self-attention
+               // Multi-head self-attention (4x unrolled inner loops + hoisted strides)
                while(int(job.h) < H)
                {
                   var h:int = int(job.h);
                   var hOff:int = h * Dh;
                   var hBias:Number = hbOff >= 0 ? weights[hbOff + h] : 0.0;
+                  var kStartOff:int = D + hOff;
+                  var vStartOff:int = stride2D + hOff;
                   while(int(job.si) < S)
                   {
                      si = int(job.si);
-                     var qBase:int = si * 3 * D + hOff;
+                     var qBase:int = si * stride3D + hOff;
                      var maxSc:Number = -1e30;
+                     var kBase:int = kStartOff;
                      for(sj = 0; sj < S; sj++)
                      {
-                        var kBase:int = sj * 3 * D + D + hOff;
                         var dot:Number = 0.0;
-                        for(d = 0; d < Dh; d++) dot += qkvBuf[qBase + d] * qkvBuf[kBase + d];
+                        d = 0;
+                        while(d < dhEnd4)
+                        {
+                           dot += qkvBuf[qBase + d] * qkvBuf[kBase + d]
+                                + qkvBuf[qBase + d + 1] * qkvBuf[kBase + d + 1]
+                                + qkvBuf[qBase + d + 2] * qkvBuf[kBase + d + 2]
+                                + qkvBuf[qBase + d + 3] * qkvBuf[kBase + d + 3];
+                           d += 4;
+                        }
+                        while(d < Dh)
+                        {
+                           dot += qkvBuf[qBase + d] * qkvBuf[kBase + d];
+                           d++;
+                        }
                         var sc:Number = dot * scale + (isHistTok[sj] ? hBias : 0.0);
                         attnScores[sj] = sc;
                         if(sc > maxSc) maxSc = sc;
+                        kBase += stride3D;
                      }
                      var expSum:Number = 0.0;
                      for(sj = 0; sj < S; sj++)
@@ -1282,11 +1486,25 @@ internal class GwaiTransformer
                      var invExp:Number = 1.0 / expSum;
                      var outBase:int = si * D + hOff;
                      for(d = 0; d < Dh; d++) attnOut[outBase + d] = 0.0;
+                     var vBase:int = vStartOff;
                      for(sj = 0; sj < S; sj++)
                      {
                         var prob:Number = attnScores[sj] * invExp;
-                        var vBase:int = sj * 3 * D + 2 * D + hOff;
-                        for(d = 0; d < Dh; d++) attnOut[outBase + d] += prob * qkvBuf[vBase + d];
+                        d = 0;
+                        while(d < dhEnd4)
+                        {
+                           attnOut[outBase + d] += prob * qkvBuf[vBase + d];
+                           attnOut[outBase + d + 1] += prob * qkvBuf[vBase + d + 1];
+                           attnOut[outBase + d + 2] += prob * qkvBuf[vBase + d + 2];
+                           attnOut[outBase + d + 3] += prob * qkvBuf[vBase + d + 3];
+                           d += 4;
+                        }
+                        while(d < Dh)
+                        {
+                           attnOut[outBase + d] += prob * qkvBuf[vBase + d];
+                           d++;
+                        }
+                        vBase += stride3D;
                      }
                      job.si = si + 1;
                      if(timed && ((si & 3) == 3) && (getTimer() - startMs) >= budgetMs) return false;
@@ -1341,7 +1559,7 @@ internal class GwaiTransformer
                   si = int(job.si);
                   layerNormVec(tokens,si * D,normBuf,si * D,weights,fnW,fnB,D);
                   layerNormVec(normBuf,si * D,kvNorm,0,weights,actNkvW,actNkvB,D);
-                  linearVec(kvNorm,0,kvBuf,si * 2 * D,weights,actKvW,actKvB,D,2 * D,false);
+                  linearVec(kvNorm,0,kvBuf,si * stride2D,weights,actKvW,actKvB,D,stride2D,false);
                   job.si = si + 1;
                   if(timed && (getTimer() - startMs) >= budgetMs) return false;
                }
@@ -1367,11 +1585,10 @@ internal class GwaiTransformer
             }
             else if(stage == 4)
             {
-               // Score legal actions one by one
+               // Score legal actions one by one (with cached card projections + 4x unrolled cross-attn)
                var legalActions:Array = job.legalActions as Array;
                var actInVec:Vector.<Number> = job.actInVec as Vector.<Number>;
-               var cardProjVec:Vector.<Number> = job.cardProjVec as Vector.<Number>;
-               var targProjVec:Vector.<Number> = job.targProjVec as Vector.<Number>;
+               var cardProjCache:Object = job.cardProjCache;
                var actTok:Vector.<Number> = job.actTok as Vector.<Number>;
                var qVec:Vector.<Number> = job.qVec as Vector.<Number>;
                var xOut:Vector.<Number> = job.xOut as Vector.<Number>;
@@ -1379,6 +1596,7 @@ internal class GwaiTransformer
                var polNorm:Vector.<Number> = job.polNorm as Vector.<Number>;
                var polOut1:Vector.<Number> = job.polOut1 as Vector.<Number>;
                var logits:Array = job.logits as Array;
+               var blunderFlags:Vector.<Boolean> = job.blunderFlags as Vector.<Boolean>;
                var cardEmbOff:int = int(off.card_emb);
                var kindEmbOff:int = int(off.kind_emb);
                var rowEmbOff:int = int(off.row_emb);
@@ -1409,11 +1627,11 @@ internal class GwaiTransformer
                   var aTargId:Object = act.target_instance_id != null ? act.target_instance_id : act.targetInstanceId;
                   var aTargTid:int = (aTargId != null && instMap.hasOwnProperty(String(aTargId))) ? int(instMap[String(aTargId)]) : -1;
 
-                  var aCardVid:int = aCardTid >= 0 && vocab.hasOwnProperty(String(aCardTid)) ? int(vocab[String(aCardTid)]) : 0;
-                  var aTargVid:int = aTargTid >= 0 && vocab.hasOwnProperty(String(aTargTid)) ? int(vocab[String(aTargTid)]) : 0;
+                  var cDef:Object = aCardTid >= 0 ? resolveCardDef(aCardTid,vocab,data,liveDefs) : null;
+                  var tDef:Object = aTargTid >= 0 ? resolveCardDef(aTargTid,vocab,data,liveDefs) : null;
+                  var aCardVid:int = cDef != null ? int(cDef.vid) : 0;
+                  var aTargVid:int = tDef != null ? int(tDef.vid) : 0;
                   var aRowId:int = rowIdFromName(act.row);
-                  var cDef:Object = cardDefByVocab(aCardVid,data);
-                  var tDef:Object = cardDefByVocab(aTargVid,data);
 
                   var af:Vector.<Number> = new Vector.<Number>(ACTION_FEAT_DIM,true);
                   if(aKind >= 0 && aKind < 6) af[aKind] = 1.0;
@@ -1423,7 +1641,7 @@ internal class GwaiTransformer
                   var proj:Array = projectActionDelta(
                      act,cDef,job.ownRowsTids as Array,job.oppRowsTids as Array,job.wFlags as Array,
                      job.ownModH as Array,job.oppModH as Array,Boolean(job.ownHalfW),Boolean(job.oppHalfW),
-                     Boolean(job.dblSpy),int(job.beforeOwn),int(job.beforeOpp),Boolean(job.pendingNull),vocab,data
+                     Boolean(job.dblSpy),int(job.beforeOwn),int(job.beforeOpp),Boolean(job.pendingNull),vocab,data,liveDefs
                   );
                   if(proj != null)
                   {
@@ -1457,13 +1675,17 @@ internal class GwaiTransformer
                   af[11] = (oppPassed && winsRN) ? 1.0 : 0.0;
                   af[12] = (oppPassed && oppLives <= 1 && (winsRN || (tiesRN && ownLives > 1))) ? 1.0 : 0.0;
 
+                  var isSelfOnlyScorch:Boolean = false;
+                  var isOppOnlyClear:Boolean = false;
                   if(cDef != null)
                   {
                      var ctA:int = int(cDef.types);
                      var ceA:Array = cDef.effects as Array;
                      var isScA:Boolean = isScorchDef(ctA,ceA);
-                     af[13] = (isScA && ownDelta < -0.5 && oppDelta > -0.5) ? 1.0 : 0.0;
-                     af[14] = (hasEffect(ceA,30) && oppDelta > ownDelta + 0.5) ? 1.0 : 0.0;
+                     isSelfOnlyScorch = isScA && ownDelta < -0.5 && oppDelta > -0.5;
+                     isOppOnlyClear = hasEffect(ceA,30) && oppDelta > ownDelta + 0.5;
+                     af[13] = isSelfOnlyScorch ? 1.0 : 0.0;
+                     af[14] = isOppOnlyClear ? 1.0 : 0.0;
                      af[15] = Number(cDef.power) / 15.0;
                      af[17] = (ctA & 128) != 0 ? 1.0 : 0.0;
                      af[18] = (ctA & 256) != 0 ? 1.0 : 0.0;
@@ -1494,15 +1716,36 @@ internal class GwaiTransformer
                   }
                   if(tDef != null) af[16] = Number(tDef.power) / 15.0;
 
+                  // Anti-clown blunder detection for Easy/Normal calibrated sampling
+                  blunderFlags[ai] = isSelfOnlyScorch || isOppOnlyClear;
+                  if(aKind != 0 && !blunderFlags[ai] && (netSwing > 0.5 || winsRN || af[18] > 0.5 || af[19] > 0.5 || af[22] > 0.5))
+                  {
+                     job.hasPositivePlay = true;
+                  }
+
                   var kClamped:int = aKind < 0 ? 0 : (aKind > 7 ? 7 : aKind);
                   var rClamped:int = aRowId < 0 ? 0 : (aRowId > 3 ? 3 : aRowId);
                   for(j = 0; j < 32; j++) actInVec[j] = weights[kindEmbOff + kClamped * 32 + j];
-                  linearVec(weights,cardEmbOff + aCardVid * D,cardProjVec,0,weights,acpW,acpB,D,64,false);
-                  linearVec(weights,cardEmbOff + aTargVid * D,targProjVec,0,weights,acpW,acpB,D,64,false);
+                  var cKey:String = String(aCardVid);
+                  var cProj:Vector.<Number> = cardProjCache[cKey] as Vector.<Number>;
+                  if(cProj == null)
+                  {
+                     cProj = new Vector.<Number>(64,true);
+                     linearVec(weights,cardEmbOff + aCardVid * D,cProj,0,weights,acpW,acpB,D,64,false);
+                     cardProjCache[cKey] = cProj;
+                  }
+                  var tKey:String = String(aTargVid);
+                  var tProj:Vector.<Number> = cardProjCache[tKey] as Vector.<Number>;
+                  if(tProj == null)
+                  {
+                     tProj = new Vector.<Number>(64,true);
+                     linearVec(weights,cardEmbOff + aTargVid * D,tProj,0,weights,acpW,acpB,D,64,false);
+                     cardProjCache[tKey] = tProj;
+                  }
                   for(j = 0; j < 64; j++)
                   {
-                     actInVec[32 + j] = cardProjVec[j];
-                     actInVec[96 + j] = targProjVec[j];
+                     actInVec[32 + j] = cProj[j];
+                     actInVec[96 + j] = tProj[j];
                   }
                   for(j = 0; j < 16; j++) actInVec[160 + j] = weights[rowEmbOff + rClamped * 16 + j];
                   for(j = 0; j < 24; j++) actInVec[176 + j] = af[j];
@@ -1517,14 +1760,28 @@ internal class GwaiTransformer
                      hOff = h * Dh;
                      hBias = hbOff >= 0 ? weights[hbOff + h] : 0.0;
                      maxSc = -1e30;
+                     kBase = hOff;
                      for(sj = 0; sj < S; sj++)
                      {
-                        kBase = sj * 2 * D + hOff;
                         dot = 0.0;
-                        for(d = 0; d < Dh; d++) dot += qVec[hOff + d] * kvBuf[kBase + d];
+                        d = 0;
+                        while(d < dhEnd4)
+                        {
+                           dot += qVec[hOff + d] * kvBuf[kBase + d]
+                                + qVec[hOff + d + 1] * kvBuf[kBase + d + 1]
+                                + qVec[hOff + d + 2] * kvBuf[kBase + d + 2]
+                                + qVec[hOff + d + 3] * kvBuf[kBase + d + 3];
+                           d += 4;
+                        }
+                        while(d < Dh)
+                        {
+                           dot += qVec[hOff + d] * kvBuf[kBase + d];
+                           d++;
+                        }
                         sc = dot * scale + (isHistTok[sj] ? hBias : 0.0);
                         attnScores[sj] = sc;
                         if(sc > maxSc) maxSc = sc;
+                        kBase += stride2D;
                      }
                      expSum = 0.0;
                      for(sj = 0; sj < S; sj++)
@@ -1535,11 +1792,25 @@ internal class GwaiTransformer
                      }
                      invExp = 1.0 / expSum;
                      for(d = 0; d < Dh; d++) xOut[hOff + d] = 0.0;
+                     vBase = D + hOff;
                      for(sj = 0; sj < S; sj++)
                      {
                         prob = attnScores[sj] * invExp;
-                        vBase = sj * 2 * D + D + hOff;
-                        for(d = 0; d < Dh; d++) xOut[hOff + d] += prob * kvBuf[vBase + d];
+                        d = 0;
+                        while(d < dhEnd4)
+                        {
+                           xOut[hOff + d] += prob * kvBuf[vBase + d];
+                           xOut[hOff + d + 1] += prob * kvBuf[vBase + d + 1];
+                           xOut[hOff + d + 2] += prob * kvBuf[vBase + d + 2];
+                           xOut[hOff + d + 3] += prob * kvBuf[vBase + d + 3];
+                           d += 4;
+                        }
+                        while(d < Dh)
+                        {
+                           xOut[hOff + d] += prob * kvBuf[vBase + d];
+                           d++;
+                        }
+                        vBase += stride2D;
                      }
                   }
                   linearVec(xOut,0,tmpD,0,weights,int(off.act_out_w),int(off.act_out_b),D,D,false);
@@ -1550,8 +1821,8 @@ internal class GwaiTransformer
                      polCat[j] = normBuf[j];
                      polCat[D + j] = actTok[j];
                   }
-                  layerNormVec(polCat,0,polNorm,0,weights,int(off.policy_norm_w),int(off.policy_norm_b),2 * D);
-                  linearVec(polNorm,0,tmpD,0,weights,int(off.policy_l1_w),int(off.policy_l1_b),2 * D,D,true);
+                  layerNormVec(polCat,0,polNorm,0,weights,int(off.policy_norm_w),int(off.policy_norm_b),stride2D);
+                  linearVec(polNorm,0,tmpD,0,weights,int(off.policy_l1_w),int(off.policy_l1_b),stride2D,D,true);
                   linearVec(tmpD,0,polOut1,0,weights,int(off.policy_l2_w),int(off.policy_l2_b),D,1,false);
                   logits.push(polOut1[0]);
 
@@ -1562,11 +1833,17 @@ internal class GwaiTransformer
             }
             else
             {
-               // Stage 5: Action selection
+               // Stage 5: Action selection (Hard argmax OR calibrated blunder-guarded sampling)
                var selLogits:Array = job.logits as Array;
                var temp:Number = Number(job.temperature);
                var actionUniforms:Array = job.actionUniforms as Array;
+               var maxDrop:Number = Number(job.maxLogitDrop);
+               var useGuard:Boolean = Boolean(job.blunderGuard);
+               var passBiasVal:Number = Number(job.passBias);
+               var selLegal:Array = job.legalActions as Array;
+               var bFlags:Vector.<Boolean> = job.blunderFlags as Vector.<Boolean>;
                var bestIdx:int = 0;
+
                if(temp <= 0.0 || A <= 1)
                {
                   var bestL:Number = Number(selLogits[0]);
@@ -1581,13 +1858,52 @@ internal class GwaiTransformer
                }
                else
                {
-                  var maxL:Number = Number(selLogits[0]);
-                  for(ai = 1; ai < A; ai++) if(Number(selLogits[ai]) > maxL) maxL = Number(selLogits[ai]);
+                  // Flag suicidal must-win Pass (ownLives==1, trailing/losing tie, and a constructive play exists)
+                  var mustWinLosing:Boolean = int(job.ownLives) <= 1 && (
+                     Number(job.ownScore) < Number(job.oppScore) ||
+                     (Number(job.ownScore) == Number(job.oppScore) && Boolean(job.oppWinsTie))
+                  );
+                  var eligible:Vector.<Boolean> = new Vector.<Boolean>(A,true);
+                  var eligibleCount:int = 0;
+                  for(ai = 0; ai < A; ai++)
+                  {
+                     var isBad:Boolean = false;
+                     if(useGuard)
+                     {
+                        if(bFlags[ai]) isBad = true;
+                        else if(mustWinLosing && Boolean(job.hasPositivePlay) && selLegal[ai].kind == "pass") isBad = true;
+                     }
+                     eligible[ai] = !isBad;
+                     if(!isBad) eligibleCount++;
+                  }
+                  if(eligibleCount == 0)
+                  {
+                     for(ai = 0; ai < A; ai++) eligible[ai] = true;
+                  }
+
+                  var adjLogits:Vector.<Number> = new Vector.<Number>(A,true);
+                  var maxL:Number = -1e30;
+                  for(ai = 0; ai < A; ai++)
+                  {
+                     var al:Number = Number(selLogits[ai]);
+                     if(passBiasVal != 0.0 && selLegal[ai].kind == "pass") al += passBiasVal;
+                     adjLogits[ai] = al;
+                     if(eligible[ai] && al > maxL) maxL = al;
+                  }
+
                   var probs:Array = [];
                   var pSum:Number = 0.0;
                   for(ai = 0; ai < A; ai++)
                   {
-                     var pe:Number = Math.exp((Number(selLogits[ai]) - maxL) / temp);
+                     var pe:Number = 0.0;
+                     if(eligible[ai])
+                     {
+                        var diffL:Number = adjLogits[ai] - maxL;
+                        if(maxDrop <= 0.0 || diffL >= -maxDrop)
+                        {
+                           pe = Math.exp(diffL / temp);
+                        }
+                     }
                      probs.push(pe);
                      pSum += pe;
                   }
@@ -1598,15 +1914,20 @@ internal class GwaiTransformer
                   for(ai = 0; ai < A; ai++)
                   {
                      acc += Number(probs[ai]);
-                     if(acc >= target) { bestIdx = ai; break; }
+                     if(acc >= target && Number(probs[ai]) > 0.0)
+                     {
+                        bestIdx = ai;
+                        break;
+                     }
                   }
                }
+
                job.result = {
                   chosen_index:bestIdx,
                   chosen_action:(job.legalActions as Array)[bestIdx],
+                  logits:selLogits,
                   value:Number(job.winProb),
-                  wdl:[Number(job.pL),Number(job.pD),Number(job.pW)],
-                  logits:selLogits
+                  wdl:[Number(job.pL),Number(job.pD),Number(job.pW)]
                };
                job.done = true;
                return true;
@@ -1614,4 +1935,4 @@ internal class GwaiTransformer
          }
          return true;
       }
-   }
+}

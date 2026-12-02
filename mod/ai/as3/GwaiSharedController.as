@@ -2,6 +2,7 @@ internal class GwaiSharedController
 {
    private var _settings:Object;
    private var _difficulty:int;
+   private var _frameBudgetMs:int = 10;
    private var _observation:Object;
    private var _legal:Array;
    private var _ready:Boolean = false;
@@ -18,11 +19,12 @@ internal class GwaiSharedController
    public var sourceKind:String = "unselected";
    public var modelCall:Boolean = false;
 
-   public function GwaiSharedController(difficulty:int, actionUniforms:Array = null, terminalOnly:Boolean = false)
+   public function GwaiSharedController(difficulty:int, actionUniforms:Array = null, terminalOnly:Boolean = false, frameBudgetMs:int = 10)
    {
       if(difficulty < 1 || difficulty > 3) throw new Error("difficulty outside 1..3");
       this._difficulty = difficulty;
       this._terminalOnly = terminalOnly;
+      this._frameBudgetMs = frameBudgetMs >= 4 && frameBudgetMs <= 50 ? frameBudgetMs : 10;
       this._settings = GwaiSharedConfig.settingsFor(difficulty);
       this._actionUniforms = actionUniforms == null ? null : this.copyData(actionUniforms) as Array;
       if(GwaiSharedConfig.mode() != "policy-only" && !(terminalOnly && GwaiSharedConfig.mode() == "fair-continuation-v1")) throw new Error("unsupported shared controller mode");
@@ -34,8 +36,6 @@ internal class GwaiSharedController
       if(this._settings.selector == "joint-argmax" && Number(this._settings.temperature) != 0) throw new Error("joint argmax requires zero temperature");
    }
 
-   // Prototype host passes a public static catalog and a live, read-only view
-   // of existing ticket/actor/effect-applying assertions.
    public function bindTerminalProof(catalog:Object, host:Function) : void
    {
       if(this._ready || this.done || catalog == null || host == null) throw new Error("invalid terminal proof binding");
@@ -117,7 +117,8 @@ internal class GwaiSharedController
          if(this._proofCatalog != null && this._proofHost != null)
          {
             var proven:Object = null;
-            try { proven = GwaiTerminalTactics.certify(this._observation,this._legal,this._proofCatalog,String(data.OBSERVATION_PROFILE_ID),this._proofHost()); }
+            var allowClosure:Boolean = this._settings.post_pass_closure === true;
+            try { proven = GwaiTerminalTactics.certify(this._observation,this._legal,this._proofCatalog,String(data.OBSERVATION_PROFILE_ID),this._proofHost(),allowClosure); }
             catch(proofError:Error) { proven = null; }
             if(proven != null)
             {
@@ -133,18 +134,18 @@ internal class GwaiSharedController
          // Frame-sliced base64 weight decoding on first turn (zero freeze!)
          if(!GwaiNetWeights.isLoaded(data))
          {
-            GwaiNetWeights.loadStep(data,2);
+            var decodeChunks:int = this._frameBudgetMs >= 16 ? 4 : (this._frameBudgetMs <= 6 ? 1 : 2);
+            GwaiNetWeights.loadStep(data,decodeChunks);
             return false;
          }
          this.modelCall = true;
          this._evalJob = GwaiTransformer.beginEval(
             this._observation,this._legal,data,
             GwaiNetWeights.load(data),
-            Number(this._settings.temperature),this._actionUniforms);
+            Number(this._settings.temperature),this._actionUniforms,this._settings);
          return false;
       }
-      // Run <= 10ms of Transformer math per animation frame (smooth 60fps, ~1.5-2.2s turns, zero UI freeze!)
-      if(!GwaiTransformer.stepEval(this._evalJob,10)) return false;
+      if(!GwaiTransformer.stepEval(this._evalJob,this._frameBudgetMs)) return false;
       var result:Object = this._evalJob.result;
       this._evalJob = null;
       var chosen:Number = Number(result.chosen_index);
@@ -163,7 +164,6 @@ internal class GwaiSharedController
       return true;
    }
 
-   // GwaiCapture intentionally omits to_move; the guarded caller owns that authority.
    public static function terminalPass(observation:Object, legal:Array) : Object
    {
       if(observation == null || observation.terminal !== false || observation.pending_choice !== null)
@@ -205,7 +205,6 @@ internal class GwaiSharedController
          if(action != null && action.id === "pass" && action.kind === "pass")
          {
             if(selected != null) return null;
-            // The host's canonical pass has no target, row or native binding payload.
             for(var field:String in action)
                if(field != "id" && field != "kind") return null;
             selected = action;

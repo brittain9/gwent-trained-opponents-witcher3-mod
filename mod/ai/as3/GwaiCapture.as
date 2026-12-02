@@ -239,12 +239,14 @@ internal class GwaiCapture
    private static function cardView(card:CardInstance) : Object
    {
       var effects:Array = card.templateRef.effectFlags == null ? [] : card.templateRef.effectFlags.concat();
+      var summons:Array = card.templateRef.summonFlags == null ? [] : card.templateRef.summonFlags.concat();
       return {
          instance_id:card.instanceId,
          template_id:card.templateId,
          power:card.templateRef.power,
          score:card.getTotalPower(),
          effects:effects,
+         summons:summons,
          types:types(card.templateRef)
       };
    }
