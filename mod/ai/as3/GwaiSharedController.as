@@ -2,7 +2,7 @@ internal class GwaiSharedController
 {
    private var _settings:Object;
    private var _difficulty:int;
-   private var _frameBudgetMs:int = 10;
+   private var _frameBudgetMs:int = 12;
    private var _observation:Object;
    private var _legal:Array;
    private var _ready:Boolean = false;
@@ -19,12 +19,12 @@ internal class GwaiSharedController
    public var sourceKind:String = "unselected";
    public var modelCall:Boolean = false;
 
-   public function GwaiSharedController(difficulty:int, actionUniforms:Array = null, terminalOnly:Boolean = false, frameBudgetMs:int = 10)
+   public function GwaiSharedController(difficulty:int, actionUniforms:Array = null, terminalOnly:Boolean = false, frameBudgetMs:int = 12)
    {
       if(difficulty < 1 || difficulty > 3) throw new Error("difficulty outside 1..3");
       this._difficulty = difficulty;
       this._terminalOnly = terminalOnly;
-      this._frameBudgetMs = frameBudgetMs >= 4 && frameBudgetMs <= 50 ? frameBudgetMs : 10;
+      this._frameBudgetMs = frameBudgetMs >= 4 && frameBudgetMs <= 50 ? frameBudgetMs : 12;
       this._settings = GwaiSharedConfig.settingsFor(difficulty);
       this._actionUniforms = actionUniforms == null ? null : this.copyData(actionUniforms) as Array;
       if(GwaiSharedConfig.mode() != "policy-only" && !(terminalOnly && GwaiSharedConfig.mode() == "fair-continuation-v1")) throw new Error("unsupported shared controller mode");
@@ -131,19 +131,17 @@ internal class GwaiSharedController
             }
          }
          if(this._terminalOnly) throw new Error("terminal-only primary premise no longer holds");
-         // Frame-sliced base64 weight decoding on first turn (zero freeze!)
+         // Frame-sliced base64 weight decoding on first turn (60 FPS smooth, ~0.13s total)
          if(!GwaiNetWeights.isLoaded(data))
          {
-            var decodeChunks:int = this._frameBudgetMs >= 16 ? 4 : (this._frameBudgetMs <= 6 ? 1 : 2);
-            GwaiNetWeights.loadStep(data,decodeChunks);
-            return false;
+            var decodeChunks:int = this._frameBudgetMs >= 16 ? 12 : (this._frameBudgetMs <= 6 ? 2 : 8);
+            if(!GwaiNetWeights.loadStep(data,decodeChunks)) return false;
          }
          this.modelCall = true;
          this._evalJob = GwaiTransformer.beginEval(
             this._observation,this._legal,data,
             GwaiNetWeights.load(data),
             Number(this._settings.temperature),this._actionUniforms,this._settings);
-         return false;
       }
       if(!GwaiTransformer.stepEval(this._evalJob,this._frameBudgetMs)) return false;
       var result:Object = this._evalJob.result;

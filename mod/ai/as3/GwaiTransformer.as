@@ -681,12 +681,14 @@ internal class GwaiTransformer
 
       private static function gelu(x:Number) : Number
       {
+         if(x <= -4.5) return 0.0;
+         if(x >= 4.5) return x;
          var ax:Number = x * 0.7071067811865475;
-         var sign:Number = ax < 0.0 ? -1.0 : 1.0;
          var z:Number = ax < 0.0 ? -ax : ax;
-         var t:Number = 1.0 / (1.0 + 0.3275911 * z);
-         var y:Number = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
-         return 0.5 * x * (1.0 + sign * y);
+         var p:Number = 1.0 + z * (0.278393 + z * (0.230389 + z * (0.000972 + z * 0.078108)));
+         p *= p;
+         var y:Number = 1.0 - 1.0 / (p * p);
+         return ax < 0.0 ? 0.5 * x * (1.0 - y) : 0.5 * x * (1.0 + y);
       }
 
       private static function layerNormVec(
@@ -697,19 +699,72 @@ internal class GwaiTransformer
       ) : void
       {
          var mean:Number = 0.0;
-         var i:int;
-         for(i = 0; i < dim; i++) mean += src[srcOff + i];
+         var end4:int = dim & ~3;
+         var i:int = 0;
+         var si:int = srcOff;
+         while(i < end4)
+         {
+            mean += src[si] + src[si + 1] + src[si + 2] + src[si + 3];
+            i += 4;
+            si += 4;
+         }
+         while(i < dim)
+         {
+            mean += src[si];
+            i++;
+            si++;
+         }
          mean /= Number(dim);
          var vsum:Number = 0.0;
-         for(i = 0; i < dim; i++)
+         i = 0;
+         si = srcOff;
+         var d0:Number;
+         var d1:Number;
+         var d2:Number;
+         var d3:Number;
+         while(i < end4)
          {
-            var diff:Number = src[srcOff + i] - mean;
-            vsum += diff * diff;
+            d0 = src[si] - mean;
+            d1 = src[si + 1] - mean;
+            d2 = src[si + 2] - mean;
+            d3 = src[si + 3] - mean;
+            vsum += d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
+            i += 4;
+            si += 4;
+         }
+         while(i < dim)
+         {
+            d0 = src[si] - mean;
+            vsum += d0 * d0;
+            i++;
+            si++;
          }
          var invStd:Number = 1.0 / Math.sqrt(vsum / Number(dim) + 1e-5);
-         for(i = 0; i < dim; i++)
+         i = 0;
+         si = srcOff;
+         var di:int = dstOff;
+         var wi:int = wOff;
+         var bi:int = bOff;
+         while(i < end4)
          {
-            dst[dstOff + i] = (src[srcOff + i] - mean) * invStd * weights[wOff + i] + weights[bOff + i];
+            dst[di] = (src[si] - mean) * invStd * weights[wi] + weights[bi];
+            dst[di + 1] = (src[si + 1] - mean) * invStd * weights[wi + 1] + weights[bi + 1];
+            dst[di + 2] = (src[si + 2] - mean) * invStd * weights[wi + 2] + weights[bi + 2];
+            dst[di + 3] = (src[si + 3] - mean) * invStd * weights[wi + 3] + weights[bi + 3];
+            i += 4;
+            si += 4;
+            di += 4;
+            wi += 4;
+            bi += 4;
+         }
+         while(i < dim)
+         {
+            dst[di] = (src[si] - mean) * invStd * weights[wi] + weights[bi];
+            i++;
+            si++;
+            di++;
+            wi++;
+            bi++;
          }
       }
 
@@ -723,35 +778,381 @@ internal class GwaiTransformer
       {
          var w:Vector.<Number> = weights;
          var s:Vector.<Number> = src;
+         var oEnd4:int = outDim & ~3;
          var kEnd8:int = inDim & ~7;
-         for(var o:int = 0; o < outDim; o++)
+         var o:int = 0;
+         var k:int;
+         var sIdx:int;
+         var w0:int;
+         var w1:int;
+         var w2:int;
+         var w3:int;
+         var sum0:Number;
+         var sum1:Number;
+         var sum2:Number;
+         var sum3:Number;
+         var x0:Number;
+         var x1:Number;
+         var x2:Number;
+         var x3:Number;
+         var x4:Number;
+         var x5:Number;
+         var x6:Number;
+         var x7:Number;
+         var rowBase:int = wOff;
+         var stride4:int = inDim * 4;
+         while(o < oEnd4)
          {
-            var sum:Number = w[bOff + o];
-            var sIdx:int = srcOff;
-            var wIdx:int = wOff + o * inDim;
-            var k:int = 0;
+            sum0 = w[bOff + o];
+            sum1 = w[bOff + o + 1];
+            sum2 = w[bOff + o + 2];
+            sum3 = w[bOff + o + 3];
+            w0 = rowBase;
+            w1 = w0 + inDim;
+            w2 = w1 + inDim;
+            w3 = w2 + inDim;
+            sIdx = srcOff;
+            k = 0;
             while(k < kEnd8)
             {
-               sum += s[sIdx] * w[wIdx]
-                    + s[sIdx + 1] * w[wIdx + 1]
-                    + s[sIdx + 2] * w[wIdx + 2]
-                    + s[sIdx + 3] * w[wIdx + 3]
-                    + s[sIdx + 4] * w[wIdx + 4]
-                    + s[sIdx + 5] * w[wIdx + 5]
-                    + s[sIdx + 6] * w[wIdx + 6]
-                    + s[sIdx + 7] * w[wIdx + 7];
+               x0 = s[sIdx];
+               x1 = s[sIdx + 1];
+               x2 = s[sIdx + 2];
+               x3 = s[sIdx + 3];
+               x4 = s[sIdx + 4];
+               x5 = s[sIdx + 5];
+               x6 = s[sIdx + 6];
+               x7 = s[sIdx + 7];
+               sum0 += x0 * w[w0] + x1 * w[w0 + 1] + x2 * w[w0 + 2] + x3 * w[w0 + 3]
+                     + x4 * w[w0 + 4] + x5 * w[w0 + 5] + x6 * w[w0 + 6] + x7 * w[w0 + 7];
+               sum1 += x0 * w[w1] + x1 * w[w1 + 1] + x2 * w[w1 + 2] + x3 * w[w1 + 3]
+                     + x4 * w[w1 + 4] + x5 * w[w1 + 5] + x6 * w[w1 + 6] + x7 * w[w1 + 7];
+               sum2 += x0 * w[w2] + x1 * w[w2 + 1] + x2 * w[w2 + 2] + x3 * w[w2 + 3]
+                     + x4 * w[w2 + 4] + x5 * w[w2 + 5] + x6 * w[w2 + 6] + x7 * w[w2 + 7];
+               sum3 += x0 * w[w3] + x1 * w[w3 + 1] + x2 * w[w3 + 2] + x3 * w[w3 + 3]
+                     + x4 * w[w3 + 4] + x5 * w[w3 + 5] + x6 * w[w3 + 6] + x7 * w[w3 + 7];
                k += 8;
                sIdx += 8;
-               wIdx += 8;
+               w0 += 8;
+               w1 += 8;
+               w2 += 8;
+               w3 += 8;
             }
             while(k < inDim)
             {
-               sum += s[sIdx] * w[wIdx];
+               x0 = s[sIdx];
+               sum0 += x0 * w[w0];
+               sum1 += x0 * w[w1];
+               sum2 += x0 * w[w2];
+               sum3 += x0 * w[w3];
                k++;
                sIdx++;
-               wIdx++;
+               w0++;
+               w1++;
+               w2++;
+               w3++;
             }
-            dst[dstOff + o] = applyGelu ? gelu(sum) : sum;
+            if(applyGelu)
+            {
+               dst[dstOff + o] = gelu(sum0);
+               dst[dstOff + o + 1] = gelu(sum1);
+               dst[dstOff + o + 2] = gelu(sum2);
+               dst[dstOff + o + 3] = gelu(sum3);
+            }
+            else
+            {
+               dst[dstOff + o] = sum0;
+               dst[dstOff + o + 1] = sum1;
+               dst[dstOff + o + 2] = sum2;
+               dst[dstOff + o + 3] = sum3;
+            }
+            o += 4;
+            rowBase += stride4;
+         }
+         while(o < outDim)
+         {
+            sum0 = w[bOff + o];
+            sIdx = srcOff;
+            w0 = rowBase;
+            k = 0;
+            while(k < kEnd8)
+            {
+               sum0 += s[sIdx] * w[w0]
+                     + s[sIdx + 1] * w[w0 + 1]
+                     + s[sIdx + 2] * w[w0 + 2]
+                     + s[sIdx + 3] * w[w0 + 3]
+                     + s[sIdx + 4] * w[w0 + 4]
+                     + s[sIdx + 5] * w[w0 + 5]
+                     + s[sIdx + 6] * w[w0 + 6]
+                     + s[sIdx + 7] * w[w0 + 7];
+               k += 8;
+               sIdx += 8;
+               w0 += 8;
+            }
+            while(k < inDim)
+            {
+               sum0 += s[sIdx] * w[w0];
+               k++;
+               sIdx++;
+               w0++;
+            }
+            dst[dstOff + o] = applyGelu ? gelu(sum0) : sum0;
+            o++;
+            rowBase += inDim;
+         }
+      }
+
+      private static function linearVecAdd(
+         src:Vector.<Number>, srcOff:int,
+         dst:Vector.<Number>, dstOff:int,
+         weights:Vector.<Number>, wOff:int, bOff:int,
+         inDim:int, outDim:int
+      ) : void
+      {
+         var w:Vector.<Number> = weights;
+         var s:Vector.<Number> = src;
+         var oEnd4:int = outDim & ~3;
+         var kEnd8:int = inDim & ~7;
+         var o:int = 0;
+         var k:int;
+         var sIdx:int;
+         var w0:int;
+         var w1:int;
+         var w2:int;
+         var w3:int;
+         var sum0:Number;
+         var sum1:Number;
+         var sum2:Number;
+         var sum3:Number;
+         var x0:Number;
+         var x1:Number;
+         var x2:Number;
+         var x3:Number;
+         var x4:Number;
+         var x5:Number;
+         var x6:Number;
+         var x7:Number;
+         var rowBase:int = wOff;
+         var stride4:int = inDim * 4;
+         while(o < oEnd4)
+         {
+            sum0 = w[bOff + o];
+            sum1 = w[bOff + o + 1];
+            sum2 = w[bOff + o + 2];
+            sum3 = w[bOff + o + 3];
+            w0 = rowBase;
+            w1 = w0 + inDim;
+            w2 = w1 + inDim;
+            w3 = w2 + inDim;
+            sIdx = srcOff;
+            k = 0;
+            while(k < kEnd8)
+            {
+               x0 = s[sIdx];
+               x1 = s[sIdx + 1];
+               x2 = s[sIdx + 2];
+               x3 = s[sIdx + 3];
+               x4 = s[sIdx + 4];
+               x5 = s[sIdx + 5];
+               x6 = s[sIdx + 6];
+               x7 = s[sIdx + 7];
+               sum0 += x0 * w[w0] + x1 * w[w0 + 1] + x2 * w[w0 + 2] + x3 * w[w0 + 3]
+                     + x4 * w[w0 + 4] + x5 * w[w0 + 5] + x6 * w[w0 + 6] + x7 * w[w0 + 7];
+               sum1 += x0 * w[w1] + x1 * w[w1 + 1] + x2 * w[w1 + 2] + x3 * w[w1 + 3]
+                     + x4 * w[w1 + 4] + x5 * w[w1 + 5] + x6 * w[w1 + 6] + x7 * w[w1 + 7];
+               sum2 += x0 * w[w2] + x1 * w[w2 + 1] + x2 * w[w2 + 2] + x3 * w[w2 + 3]
+                     + x4 * w[w2 + 4] + x5 * w[w2 + 5] + x6 * w[w2 + 6] + x7 * w[w2 + 7];
+               sum3 += x0 * w[w3] + x1 * w[w3 + 1] + x2 * w[w3 + 2] + x3 * w[w3 + 3]
+                     + x4 * w[w3 + 4] + x5 * w[w3 + 5] + x6 * w[w3 + 6] + x7 * w[w3 + 7];
+               k += 8;
+               sIdx += 8;
+               w0 += 8;
+               w1 += 8;
+               w2 += 8;
+               w3 += 8;
+            }
+            while(k < inDim)
+            {
+               x0 = s[sIdx];
+               sum0 += x0 * w[w0];
+               sum1 += x0 * w[w1];
+               sum2 += x0 * w[w2];
+               sum3 += x0 * w[w3];
+               k++;
+               sIdx++;
+               w0++;
+               w1++;
+               w2++;
+               w3++;
+            }
+            dst[dstOff + o] += sum0;
+            dst[dstOff + o + 1] += sum1;
+            dst[dstOff + o + 2] += sum2;
+            dst[dstOff + o + 3] += sum3;
+            o += 4;
+            rowBase += stride4;
+         }
+         while(o < outDim)
+         {
+            sum0 = w[bOff + o];
+            sIdx = srcOff;
+            w0 = rowBase;
+            k = 0;
+            while(k < kEnd8)
+            {
+               sum0 += s[sIdx] * w[w0]
+                     + s[sIdx + 1] * w[w0 + 1]
+                     + s[sIdx + 2] * w[w0 + 2]
+                     + s[sIdx + 3] * w[w0 + 3]
+                     + s[sIdx + 4] * w[w0 + 4]
+                     + s[sIdx + 5] * w[w0 + 5]
+                     + s[sIdx + 6] * w[w0 + 6]
+                     + s[sIdx + 7] * w[w0 + 7];
+               k += 8;
+               sIdx += 8;
+               w0 += 8;
+            }
+            while(k < inDim)
+            {
+               sum0 += s[sIdx] * w[w0];
+               k++;
+               sIdx++;
+               w0++;
+            }
+            dst[dstOff + o] += sum0;
+            o++;
+            rowBase += inDim;
+         }
+      }
+
+      // 4-token x 4-output register-tiled GEMM: 8 Vector reads per 16 MACs (0.5 reads/MAC).
+      // mode: 0 = store, 1 = store with gelu, 2 = add residual into dst.
+      private static function linearMat4(
+         src:Vector.<Number>, srcOff:int, srcStride:int,
+         dst:Vector.<Number>, dstOff:int, dstStride:int,
+         weights:Vector.<Number>, wOff:int, bOff:int,
+         inDim:int, outDim:int,
+         mode:int
+      ) : void
+      {
+         var w:Vector.<Number> = weights;
+         var s:Vector.<Number> = src;
+         var s0Base:int = srcOff;
+         var s1Base:int = s0Base + srcStride;
+         var s2Base:int = s1Base + srcStride;
+         var s3Base:int = s2Base + srcStride;
+         var d0Base:int = dstOff;
+         var d1Base:int = d0Base + dstStride;
+         var d2Base:int = d1Base + dstStride;
+         var d3Base:int = d2Base + dstStride;
+         var oEnd4:int = outDim & ~3;
+         var kEnd2:int = inDim & ~1;
+         var o:int = 0;
+         var rowBase:int = wOff;
+         var stride4:int = inDim * 4;
+         var k:int;
+         var s0:int; var s1:int; var s2:int; var s3:int;
+         var w0:int; var w1:int; var w2:int; var w3:int;
+         var a0:Number; var a1:Number; var a2:Number; var a3:Number;
+         var b0:Number; var b1:Number; var b2:Number; var b3:Number;
+         var c00:Number; var c01:Number; var c02:Number; var c03:Number;
+         var c10:Number; var c11:Number; var c12:Number; var c13:Number;
+         var c20:Number; var c21:Number; var c22:Number; var c23:Number;
+         var c30:Number; var c31:Number; var c32:Number; var c33:Number;
+         while(o < oEnd4)
+         {
+            b0 = w[bOff + o];
+            b1 = w[bOff + o + 1];
+            b2 = w[bOff + o + 2];
+            b3 = w[bOff + o + 3];
+            c00 = b0; c01 = b1; c02 = b2; c03 = b3;
+            c10 = b0; c11 = b1; c12 = b2; c13 = b3;
+            c20 = b0; c21 = b1; c22 = b2; c23 = b3;
+            c30 = b0; c31 = b1; c32 = b2; c33 = b3;
+            s0 = s0Base; s1 = s1Base; s2 = s2Base; s3 = s3Base;
+            w0 = rowBase; w1 = w0 + inDim; w2 = w1 + inDim; w3 = w2 + inDim;
+            k = 0;
+            while(k < kEnd2)
+            {
+               a0 = s[s0]; a1 = s[s1]; a2 = s[s2]; a3 = s[s3];
+               b0 = w[w0]; b1 = w[w1]; b2 = w[w2]; b3 = w[w3];
+               c00 += a0 * b0; c01 += a0 * b1; c02 += a0 * b2; c03 += a0 * b3;
+               c10 += a1 * b0; c11 += a1 * b1; c12 += a1 * b2; c13 += a1 * b3;
+               c20 += a2 * b0; c21 += a2 * b1; c22 += a2 * b2; c23 += a2 * b3;
+               c30 += a3 * b0; c31 += a3 * b1; c32 += a3 * b2; c33 += a3 * b3;
+               a0 = s[s0 + 1]; a1 = s[s1 + 1]; a2 = s[s2 + 1]; a3 = s[s3 + 1];
+               b0 = w[w0 + 1]; b1 = w[w1 + 1]; b2 = w[w2 + 1]; b3 = w[w3 + 1];
+               c00 += a0 * b0; c01 += a0 * b1; c02 += a0 * b2; c03 += a0 * b3;
+               c10 += a1 * b0; c11 += a1 * b1; c12 += a1 * b2; c13 += a1 * b3;
+               c20 += a2 * b0; c21 += a2 * b1; c22 += a2 * b2; c23 += a2 * b3;
+               c30 += a3 * b0; c31 += a3 * b1; c32 += a3 * b2; c33 += a3 * b3;
+               k += 2;
+               s0 += 2; s1 += 2; s2 += 2; s3 += 2;
+               w0 += 2; w1 += 2; w2 += 2; w3 += 2;
+            }
+            while(k < inDim)
+            {
+               a0 = s[s0]; a1 = s[s1]; a2 = s[s2]; a3 = s[s3];
+               b0 = w[w0]; b1 = w[w1]; b2 = w[w2]; b3 = w[w3];
+               c00 += a0 * b0; c01 += a0 * b1; c02 += a0 * b2; c03 += a0 * b3;
+               c10 += a1 * b0; c11 += a1 * b1; c12 += a1 * b2; c13 += a1 * b3;
+               c20 += a2 * b0; c21 += a2 * b1; c22 += a2 * b2; c23 += a2 * b3;
+               c30 += a3 * b0; c31 += a3 * b1; c32 += a3 * b2; c33 += a3 * b3;
+               k++;
+               s0++; s1++; s2++; s3++;
+               w0++; w1++; w2++; w3++;
+            }
+            if(mode == 2)
+            {
+               dst[d0Base + o] += c00; dst[d0Base + o + 1] += c01; dst[d0Base + o + 2] += c02; dst[d0Base + o + 3] += c03;
+               dst[d1Base + o] += c10; dst[d1Base + o + 1] += c11; dst[d1Base + o + 2] += c12; dst[d1Base + o + 3] += c13;
+               dst[d2Base + o] += c20; dst[d2Base + o + 1] += c21; dst[d2Base + o + 2] += c22; dst[d2Base + o + 3] += c23;
+               dst[d3Base + o] += c30; dst[d3Base + o + 1] += c31; dst[d3Base + o + 2] += c32; dst[d3Base + o + 3] += c33;
+            }
+            else if(mode == 1)
+            {
+               dst[d0Base + o] = gelu(c00); dst[d0Base + o + 1] = gelu(c01); dst[d0Base + o + 2] = gelu(c02); dst[d0Base + o + 3] = gelu(c03);
+               dst[d1Base + o] = gelu(c10); dst[d1Base + o + 1] = gelu(c11); dst[d1Base + o + 2] = gelu(c12); dst[d1Base + o + 3] = gelu(c13);
+               dst[d2Base + o] = gelu(c20); dst[d2Base + o + 1] = gelu(c21); dst[d2Base + o + 2] = gelu(c22); dst[d2Base + o + 3] = gelu(c23);
+               dst[d3Base + o] = gelu(c30); dst[d3Base + o + 1] = gelu(c31); dst[d3Base + o + 2] = gelu(c32); dst[d3Base + o + 3] = gelu(c33);
+            }
+            else
+            {
+               dst[d0Base + o] = c00; dst[d0Base + o + 1] = c01; dst[d0Base + o + 2] = c02; dst[d0Base + o + 3] = c03;
+               dst[d1Base + o] = c10; dst[d1Base + o + 1] = c11; dst[d1Base + o + 2] = c12; dst[d1Base + o + 3] = c13;
+               dst[d2Base + o] = c20; dst[d2Base + o + 1] = c21; dst[d2Base + o + 2] = c22; dst[d2Base + o + 3] = c23;
+               dst[d3Base + o] = c30; dst[d3Base + o + 1] = c31; dst[d3Base + o + 2] = c32; dst[d3Base + o + 3] = c33;
+            }
+            o += 4;
+            rowBase += stride4;
+         }
+         while(o < outDim)
+         {
+            b0 = w[bOff + o];
+            c00 = b0; c10 = b0; c20 = b0; c30 = b0;
+            s0 = s0Base; s1 = s1Base; s2 = s2Base; s3 = s3Base;
+            w0 = rowBase;
+            k = 0;
+            while(k < inDim)
+            {
+               b0 = w[w0];
+               c00 += s[s0] * b0; c10 += s[s1] * b0; c20 += s[s2] * b0; c30 += s[s3] * b0;
+               k++; s0++; s1++; s2++; s3++; w0++;
+            }
+            if(mode == 2)
+            {
+               dst[d0Base + o] += c00; dst[d1Base + o] += c10; dst[d2Base + o] += c20; dst[d3Base + o] += c30;
+            }
+            else if(mode == 1)
+            {
+               dst[d0Base + o] = gelu(c00); dst[d1Base + o] = gelu(c10); dst[d2Base + o] = gelu(c20); dst[d3Base + o] = gelu(c30);
+            }
+            else
+            {
+               dst[d0Base + o] = c00; dst[d1Base + o] = c10; dst[d2Base + o] = c20; dst[d3Base + o] = c30;
+            }
+            o++;
+            rowBase += inDim;
          }
       }
 
@@ -1335,8 +1736,8 @@ internal class GwaiTransformer
             qkvBuf:new Vector.<Number>(S * 3 * D,true),
             attnOut:new Vector.<Number>(S * D,true),
             attnScores:new Vector.<Number>(S,true),
-            ffnBuf:new Vector.<Number>(ffnDim,true),
-            kvNorm:new Vector.<Number>(D,true),
+            ffnBuf:new Vector.<Number>(4 * ffnDim,true),
+            kvNorm:new Vector.<Number>(4 * D,true),
             kvBuf:new Vector.<Number>(S * 2 * D,true),
             actInVec:new Vector.<Number>(200,true),
             cardProjCache:{},
@@ -1391,7 +1792,7 @@ internal class GwaiTransformer
          var D:int = int(job.D);
          var H:int = int(job.H);
          var Dh:int = int(job.Dh);
-         var dhEnd4:int = Dh & ~3;
+         var dhEnd8:int = Dh & ~7;
          var nLayers:int = int(job.nLayers);
          var ffnDim:int = int(job.ffnDim);
          var scale:Number = Number(job.scale);
@@ -1420,7 +1821,7 @@ internal class GwaiTransformer
             var stage:int = int(job.stage);
             if(stage == 0)
             {
-               // Layer norm1 + QKV projection
+               // Layer norm1 + QKV projection (4-token register-tiled GEMM)
                var pfx:String = "b" + String(job.li) + "_";
                var n1W:int = int(off[pfx + "norm1_w"]);
                var n1B:int = int(off[pfx + "norm1_b"]);
@@ -1429,9 +1830,21 @@ internal class GwaiTransformer
                while(int(job.si) < S)
                {
                   var si:int = int(job.si);
-                  layerNormVec(tokens,si * D,normBuf,si * D,weights,n1W,n1B,D);
-                  linearVec(normBuf,si * D,qkvBuf,si * stride3D,weights,qkvW,qkvB,D,stride3D,false);
-                  job.si = si + 1;
+                  if(si + 4 <= S)
+                  {
+                     layerNormVec(tokens,si * D,normBuf,si * D,weights,n1W,n1B,D);
+                     layerNormVec(tokens,(si + 1) * D,normBuf,(si + 1) * D,weights,n1W,n1B,D);
+                     layerNormVec(tokens,(si + 2) * D,normBuf,(si + 2) * D,weights,n1W,n1B,D);
+                     layerNormVec(tokens,(si + 3) * D,normBuf,(si + 3) * D,weights,n1W,n1B,D);
+                     linearMat4(normBuf,si * D,D,qkvBuf,si * stride3D,stride3D,weights,qkvW,qkvB,D,stride3D,0);
+                     job.si = si + 4;
+                  }
+                  else
+                  {
+                     layerNormVec(tokens,si * D,normBuf,si * D,weights,n1W,n1B,D);
+                     linearVec(normBuf,si * D,qkvBuf,si * stride3D,weights,qkvW,qkvB,D,stride3D,false);
+                     job.si = si + 1;
+                  }
                   if(timed && (getTimer() - startMs) >= budgetMs) return false;
                }
                job.stage = 1;
@@ -1440,12 +1853,13 @@ internal class GwaiTransformer
             }
             else if(stage == 1)
             {
-               // Multi-head self-attention (4x unrolled inner loops + hoisted strides)
+               // Multi-head self-attention (8x unrolled inner loops + sparse V-sum + hoisted strides)
                while(int(job.h) < H)
                {
                   var h:int = int(job.h);
                   var hOff:int = h * Dh;
                   var hBias:Number = hbOff >= 0 ? weights[hbOff + h] : 0.0;
+                  var useHBias:Boolean = hbOff >= 0 && hBias != 0.0;
                   var kStartOff:int = D + hOff;
                   var vStartOff:int = stride2D + hOff;
                   while(int(job.si) < S)
@@ -1458,20 +1872,24 @@ internal class GwaiTransformer
                      {
                         var dot:Number = 0.0;
                         d = 0;
-                        while(d < dhEnd4)
+                        while(d < dhEnd8)
                         {
                            dot += qkvBuf[qBase + d] * qkvBuf[kBase + d]
                                 + qkvBuf[qBase + d + 1] * qkvBuf[kBase + d + 1]
                                 + qkvBuf[qBase + d + 2] * qkvBuf[kBase + d + 2]
-                                + qkvBuf[qBase + d + 3] * qkvBuf[kBase + d + 3];
-                           d += 4;
+                                + qkvBuf[qBase + d + 3] * qkvBuf[kBase + d + 3]
+                                + qkvBuf[qBase + d + 4] * qkvBuf[kBase + d + 4]
+                                + qkvBuf[qBase + d + 5] * qkvBuf[kBase + d + 5]
+                                + qkvBuf[qBase + d + 6] * qkvBuf[kBase + d + 6]
+                                + qkvBuf[qBase + d + 7] * qkvBuf[kBase + d + 7];
+                           d += 8;
                         }
                         while(d < Dh)
                         {
                            dot += qkvBuf[qBase + d] * qkvBuf[kBase + d];
                            d++;
                         }
-                        var sc:Number = dot * scale + (isHistTok[sj] ? hBias : 0.0);
+                        var sc:Number = dot * scale + (useHBias && isHistTok[sj] ? hBias : 0.0);
                         attnScores[sj] = sc;
                         if(sc > maxSc) maxSc = sc;
                         kBase += stride3D;
@@ -1479,7 +1897,8 @@ internal class GwaiTransformer
                      var expSum:Number = 0.0;
                      for(sj = 0; sj < S; sj++)
                      {
-                        var eVal:Number = Math.exp(attnScores[sj] - maxSc);
+                        var diffSc:Number = attnScores[sj] - maxSc;
+                        var eVal:Number = diffSc < -16.0 ? 0.0 : Math.exp(diffSc);
                         attnScores[sj] = eVal;
                         expSum += eVal;
                      }
@@ -1490,19 +1909,26 @@ internal class GwaiTransformer
                      for(sj = 0; sj < S; sj++)
                      {
                         var prob:Number = attnScores[sj] * invExp;
-                        d = 0;
-                        while(d < dhEnd4)
+                        if(prob > 1e-6)
                         {
-                           attnOut[outBase + d] += prob * qkvBuf[vBase + d];
-                           attnOut[outBase + d + 1] += prob * qkvBuf[vBase + d + 1];
-                           attnOut[outBase + d + 2] += prob * qkvBuf[vBase + d + 2];
-                           attnOut[outBase + d + 3] += prob * qkvBuf[vBase + d + 3];
-                           d += 4;
-                        }
-                        while(d < Dh)
-                        {
-                           attnOut[outBase + d] += prob * qkvBuf[vBase + d];
-                           d++;
+                           d = 0;
+                           while(d < dhEnd8)
+                           {
+                              attnOut[outBase + d] += prob * qkvBuf[vBase + d];
+                              attnOut[outBase + d + 1] += prob * qkvBuf[vBase + d + 1];
+                              attnOut[outBase + d + 2] += prob * qkvBuf[vBase + d + 2];
+                              attnOut[outBase + d + 3] += prob * qkvBuf[vBase + d + 3];
+                              attnOut[outBase + d + 4] += prob * qkvBuf[vBase + d + 4];
+                              attnOut[outBase + d + 5] += prob * qkvBuf[vBase + d + 5];
+                              attnOut[outBase + d + 6] += prob * qkvBuf[vBase + d + 6];
+                              attnOut[outBase + d + 7] += prob * qkvBuf[vBase + d + 7];
+                              d += 8;
+                           }
+                           while(d < Dh)
+                           {
+                              attnOut[outBase + d] += prob * qkvBuf[vBase + d];
+                              d++;
+                           }
                         }
                         vBase += stride3D;
                      }
@@ -1518,7 +1944,7 @@ internal class GwaiTransformer
             }
             else if(stage == 2)
             {
-               // Output projection + Residual + Norm2 + FFN + Residual
+               // Output projection + Residual + Norm2 + FFN + Residual (4-token register-tiled GEMM)
                pfx = "b" + String(job.li) + "_";
                var prjW:int = int(off[pfx + "proj_w"]);
                var prjB:int = int(off[pfx + "proj_b"]);
@@ -1532,13 +1958,25 @@ internal class GwaiTransformer
                {
                   si = int(job.si);
                   var tkBase:int = si * D;
-                  linearVec(attnOut,tkBase,tmpD,0,weights,prjW,prjB,D,D,false);
-                  for(j = 0; j < D; j++) tokens[tkBase + j] += tmpD[j];
-                  layerNormVec(tokens,tkBase,tmpD,0,weights,n2W,n2B,D);
-                  linearVec(tmpD,0,ffnBuf,0,weights,f0W,f0B,D,ffnDim,true);
-                  linearVec(ffnBuf,0,tmpD2,0,weights,f2W,f2B,ffnDim,D,false);
-                  for(j = 0; j < D; j++) tokens[tkBase + j] += tmpD2[j];
-                  job.si = si + 1;
+                  if(si + 4 <= S)
+                  {
+                     linearMat4(attnOut,tkBase,D,tokens,tkBase,D,weights,prjW,prjB,D,D,2);
+                     layerNormVec(tokens,tkBase,kvNorm,0,weights,n2W,n2B,D);
+                     layerNormVec(tokens,tkBase + D,kvNorm,D,weights,n2W,n2B,D);
+                     layerNormVec(tokens,tkBase + stride2D,kvNorm,stride2D,weights,n2W,n2B,D);
+                     layerNormVec(tokens,tkBase + stride3D,kvNorm,stride3D,weights,n2W,n2B,D);
+                     linearMat4(kvNorm,0,D,ffnBuf,0,ffnDim,weights,f0W,f0B,D,ffnDim,1);
+                     linearMat4(ffnBuf,0,ffnDim,tokens,tkBase,D,weights,f2W,f2B,ffnDim,D,2);
+                     job.si = si + 4;
+                  }
+                  else
+                  {
+                     linearVecAdd(attnOut,tkBase,tokens,tkBase,weights,prjW,prjB,D,D);
+                     layerNormVec(tokens,tkBase,tmpD,0,weights,n2W,n2B,D);
+                     linearVec(tmpD,0,ffnBuf,0,weights,f0W,f0B,D,ffnDim,true);
+                     linearVecAdd(ffnBuf,0,tokens,tkBase,weights,f2W,f2B,ffnDim,D);
+                     job.si = si + 1;
+                  }
                   if(timed && (getTimer() - startMs) >= budgetMs) return false;
                }
                job.li = int(job.li) + 1;
@@ -1547,7 +1985,7 @@ internal class GwaiTransformer
             }
             else if(stage == 3)
             {
-               // Final norm + ActionCrossAttention KV precompute + Fair value head
+               // Final norm + ActionCrossAttention KV precompute (4-token tiled) + Fair value head
                var fnW:int = int(off.final_norm_w);
                var fnB:int = int(off.final_norm_b);
                var actNkvW:int = int(off.act_norm_kv_w);
@@ -1557,10 +1995,26 @@ internal class GwaiTransformer
                while(int(job.si) < S)
                {
                   si = int(job.si);
-                  layerNormVec(tokens,si * D,normBuf,si * D,weights,fnW,fnB,D);
-                  layerNormVec(normBuf,si * D,kvNorm,0,weights,actNkvW,actNkvB,D);
-                  linearVec(kvNorm,0,kvBuf,si * stride2D,weights,actKvW,actKvB,D,stride2D,false);
-                  job.si = si + 1;
+                  if(si + 4 <= S)
+                  {
+                     layerNormVec(tokens,si * D,normBuf,si * D,weights,fnW,fnB,D);
+                     layerNormVec(tokens,(si + 1) * D,normBuf,(si + 1) * D,weights,fnW,fnB,D);
+                     layerNormVec(tokens,(si + 2) * D,normBuf,(si + 2) * D,weights,fnW,fnB,D);
+                     layerNormVec(tokens,(si + 3) * D,normBuf,(si + 3) * D,weights,fnW,fnB,D);
+                     layerNormVec(normBuf,si * D,kvNorm,0,weights,actNkvW,actNkvB,D);
+                     layerNormVec(normBuf,(si + 1) * D,kvNorm,D,weights,actNkvW,actNkvB,D);
+                     layerNormVec(normBuf,(si + 2) * D,kvNorm,stride2D,weights,actNkvW,actNkvB,D);
+                     layerNormVec(normBuf,(si + 3) * D,kvNorm,stride3D,weights,actNkvW,actNkvB,D);
+                     linearMat4(kvNorm,0,D,kvBuf,si * stride2D,stride2D,weights,actKvW,actKvB,D,stride2D,0);
+                     job.si = si + 4;
+                  }
+                  else
+                  {
+                     layerNormVec(tokens,si * D,normBuf,si * D,weights,fnW,fnB,D);
+                     layerNormVec(normBuf,si * D,kvNorm,0,weights,actNkvW,actNkvB,D);
+                     linearVec(kvNorm,0,kvBuf,si * stride2D,weights,actKvW,actKvB,D,stride2D,false);
+                     job.si = si + 1;
+                  }
                   if(timed && (getTimer() - startMs) >= budgetMs) return false;
                }
                // Fair value head -> [loss, draw, win]
@@ -1759,26 +2213,31 @@ internal class GwaiTransformer
                   {
                      hOff = h * Dh;
                      hBias = hbOff >= 0 ? weights[hbOff + h] : 0.0;
+                     useHBias = hbOff >= 0 && hBias != 0.0;
                      maxSc = -1e30;
                      kBase = hOff;
                      for(sj = 0; sj < S; sj++)
                      {
                         dot = 0.0;
                         d = 0;
-                        while(d < dhEnd4)
+                        while(d < dhEnd8)
                         {
                            dot += qVec[hOff + d] * kvBuf[kBase + d]
                                 + qVec[hOff + d + 1] * kvBuf[kBase + d + 1]
                                 + qVec[hOff + d + 2] * kvBuf[kBase + d + 2]
-                                + qVec[hOff + d + 3] * kvBuf[kBase + d + 3];
-                           d += 4;
+                                + qVec[hOff + d + 3] * kvBuf[kBase + d + 3]
+                                + qVec[hOff + d + 4] * kvBuf[kBase + d + 4]
+                                + qVec[hOff + d + 5] * kvBuf[kBase + d + 5]
+                                + qVec[hOff + d + 6] * kvBuf[kBase + d + 6]
+                                + qVec[hOff + d + 7] * kvBuf[kBase + d + 7];
+                           d += 8;
                         }
                         while(d < Dh)
                         {
                            dot += qVec[hOff + d] * kvBuf[kBase + d];
                            d++;
                         }
-                        sc = dot * scale + (isHistTok[sj] ? hBias : 0.0);
+                        sc = dot * scale + (useHBias && isHistTok[sj] ? hBias : 0.0);
                         attnScores[sj] = sc;
                         if(sc > maxSc) maxSc = sc;
                         kBase += stride2D;
@@ -1786,7 +2245,8 @@ internal class GwaiTransformer
                      expSum = 0.0;
                      for(sj = 0; sj < S; sj++)
                      {
-                        eVal = Math.exp(attnScores[sj] - maxSc);
+                        diffSc = attnScores[sj] - maxSc;
+                        eVal = diffSc < -16.0 ? 0.0 : Math.exp(diffSc);
                         attnScores[sj] = eVal;
                         expSum += eVal;
                      }
@@ -1796,25 +2256,31 @@ internal class GwaiTransformer
                      for(sj = 0; sj < S; sj++)
                      {
                         prob = attnScores[sj] * invExp;
-                        d = 0;
-                        while(d < dhEnd4)
+                        if(prob > 1e-6)
                         {
-                           xOut[hOff + d] += prob * kvBuf[vBase + d];
-                           xOut[hOff + d + 1] += prob * kvBuf[vBase + d + 1];
-                           xOut[hOff + d + 2] += prob * kvBuf[vBase + d + 2];
-                           xOut[hOff + d + 3] += prob * kvBuf[vBase + d + 3];
-                           d += 4;
-                        }
-                        while(d < Dh)
-                        {
-                           xOut[hOff + d] += prob * kvBuf[vBase + d];
-                           d++;
+                           d = 0;
+                           while(d < dhEnd8)
+                           {
+                              xOut[hOff + d] += prob * kvBuf[vBase + d];
+                              xOut[hOff + d + 1] += prob * kvBuf[vBase + d + 1];
+                              xOut[hOff + d + 2] += prob * kvBuf[vBase + d + 2];
+                              xOut[hOff + d + 3] += prob * kvBuf[vBase + d + 3];
+                              xOut[hOff + d + 4] += prob * kvBuf[vBase + d + 4];
+                              xOut[hOff + d + 5] += prob * kvBuf[vBase + d + 5];
+                              xOut[hOff + d + 6] += prob * kvBuf[vBase + d + 6];
+                              xOut[hOff + d + 7] += prob * kvBuf[vBase + d + 7];
+                              d += 8;
+                           }
+                           while(d < Dh)
+                           {
+                              xOut[hOff + d] += prob * kvBuf[vBase + d];
+                              d++;
+                           }
                         }
                         vBase += stride2D;
                      }
                   }
-                  linearVec(xOut,0,tmpD,0,weights,int(off.act_out_w),int(off.act_out_b),D,D,false);
-                  for(j = 0; j < D; j++) actTok[j] += tmpD[j];
+                  linearVecAdd(xOut,0,actTok,0,weights,int(off.act_out_w),int(off.act_out_b),D,D);
 
                   for(j = 0; j < D; j++)
                   {
